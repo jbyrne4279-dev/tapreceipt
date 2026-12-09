@@ -157,6 +157,21 @@ instances, and an attacker who rotates IPs defeats it. It raises the cost; it do
 hole. Closing it properly needs something only the paying customer knows — the amount, or the
 last four digits — which costs the frictionless tap that is the whole point.
 
+## Data protection
+
+Receipts are purchase records tied to a time and place, so the 30-day promise has to be real:
+`npm run purge` hard-deletes receipts past their expiry. **Run it on a schedule** — expiry alone
+only hides a receipt, and the row otherwise sits there forever. There is a test asserting that an
+expired receipt is still retrievable until purged, which is the gap this closes.
+
+Shops can erase themselves and everything they own from Settings, typing the shop id to confirm.
+That is the UK GDPR erasure route, and it takes the receipts with it, so customer links die
+immediately. `/privacy` and `/terms` state all of this in plain language.
+
+A receipt holds no name, email, phone or card number — only what the till sent. That is a
+consequence of the tap design rather than a policy choice, and it is the strongest privacy
+argument the product has.
+
 ## Setup
 
     node scripts/setup.js providers                       # what's supported

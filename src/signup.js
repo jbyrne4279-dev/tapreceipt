@@ -2,7 +2,7 @@ import express from 'express';
 import { randomBytes } from 'node:crypto';
 import { createShop, shopIdExists } from './db.js';
 import { hashToken, setSessionCookie } from './auth.js';
-import { landingPage, signupPage, signupDonePage } from './views-public.js';
+import { landingPage, signupPage, signupDonePage, privacyPage, termsPage } from './views-public.js';
 import { rateLimit } from './ratelimit.js';
 
 /** "Mike's Corner Shop!" -> "mikes-corner-shop" */
@@ -37,6 +37,8 @@ export function signupRouter() {
 
   r.get('/', (_req, res) => res.send(landingPage()));
   r.get('/signup', (_req, res) => res.send(signupPage()));
+  r.get('/privacy', (_req, res) => res.send(privacyPage()));
+  r.get('/terms', (_req, res) => res.send(termsPage()));
 
   r.post(
     '/signup',

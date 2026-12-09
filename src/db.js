@@ -686,3 +686,79 @@ export async function findReceiptsByCode(shopId, query) {
   if (error) throw error;
   return data.map(toApi);
 }
+
+/* ------------------------------------------------- data protection --- */
+
+/**
+ * Hard-deletes receipts past their expiry.
+ *
+ * Expiry previously only hid a receipt; the row stayed forever. A receipt is a
+ * purchase record tied to a time and place, so "we keep it 30 days" has to mean
+ * the data is gone, not merely unreachable.
+ */
+export async function purgeExpiredReceipts(now = new Date()) {
+  if (!sb) {
+    const before = mem.receipts.length;
+    mem.receipts = mem.receipts.filter((r) => new Date(r.expires_at) >= now);
+    return before - mem.receipts.length;
+  }
+  const { data, error } = await sb
+    .from('receipts')
+    .delete()
+    .lt('expires_at', now.toISOString())
+    .select('id');
+  if (error) throw error;
+  return data.length;
+}
+
+/** Erases a shop and everything belonging to it. Returns receipts removed. */
+export async function eraseShop(shopId) {
+  if (!sb) {
+    const n = mem.receipts.filter((r) => r.shop_id === shopId).length;
+    mem.receipts = mem.receipts.filter((r) => r.shop_id !== shopId);
+    mem.shops.delete(shopId);
+    for (const map of [mem.providers, mem.tills, mem.unmapped, mem.blocks, mem.logos]) {
+      for (const k of [...map.keys()]) if (k.startsWith(`${shopId}:`) || k === shopId) map.delete(k);
+    }
+    brandingCache.delete(shopId);
+    logoCache.delete(shopId);
+    return n;
+  }
+  const { data, error } = await sb.from('receipts').delete().eq('shop_id', shopId).select('id');
+  if (error) throw error;
+  // The rest cascade from shops; logos, providers, mappings and blocks all
+  // reference it with on delete cascade.
+  const { error: shopError } = await sb.from('shops').delete().eq('shop_id', shopId);
+  if (shopError) throw shopError;
+  brandingCache.delete(shopId);
+  logoCache.delete(shopId);
+  return data.length;
+}
+
+/** Hours since the last receipt, or null if there has never been one. */
+export async function hoursSinceLastReceipt(shopId) {
+  let latest;
+  if (!sb) {
+    latest = mem.receipts
+      .filter((r) => r.shop_id === shopId)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))[0]?.created_at;
+  } else {
+    const { data, error } = await sb
+      .from('receipts')
+      .select('created_at')
+      .eq('shop_id', shopId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) throw error;
+    latest = data?.created_at;
+  }
+  if (!latest) return null;
+  return (Date.now() - new Date(latest).getTime()) / 3600000;
+}
+
+/** Test helper: backdate a receipt in memory. */
+export function _setCreatedAt(id, iso) {
+  const row = mem.receipts.find((x) => x.id === id);
+  if (row) row.created_at = iso;
+}

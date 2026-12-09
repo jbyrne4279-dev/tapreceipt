@@ -68,7 +68,7 @@ function receiptStatus(r) {
     : '<span class="muted">Not collected</span>';
 }
 
-export function dashboardPage({ shop, stats, tills, unmapped, providers, receipts, blocks, baseUrl, notice }) {
+export function dashboardPage({ shop, stats, tills, unmapped, providers, receipts, blocks, quietHours, baseUrl, notice }) {
   // 11.2bn UK receipts a year produce ~28,000 tonnes of CO2 (Retail Times, 2024),
   // which is ~2.5g per receipt. Shown with its basis so it isn't a magic number.
   const co2Grams = Math.round(stats.count * 2.5);
@@ -123,6 +123,17 @@ export function dashboardPage({ shop, stats, tills, unmapped, providers, receipt
        <a href="/admin/${encodeURIComponent(shop.shopId)}/settings">Settings</a>
      </nav>
      ${notice ? `<div class="card" style="border-left:4px solid #43a047">${esc(notice)}</div>` : ''}
+
+     ${
+       quietHours !== null && quietHours >= 24
+         ? `<div class="card" style="border-left:4px solid #b3261e">
+              <h2>No receipts for ${Math.floor(quietHours / 24)} day${Math.floor(quietHours / 24) === 1 ? '' : 's'}</h2>
+              <p class="muted" style="margin:0">Nothing has arrived from your till since then. If you
+              have been trading, the connection has probably stopped — check the webhook is still set
+              in your payment system or EPOS, on the Connections page.</p>
+            </div>`
+         : ''
+     }
 
      <div class="card"><h2>Last 30 days</h2>
        <div class="stats">

@@ -11,6 +11,8 @@ import {
   getBranding,
   setBranding,
   findReceiptsByCode,
+  eraseShop,
+  hoursSinceLastReceipt,
   setLogo,
   deleteLogo,
   getLogo,
@@ -96,6 +98,7 @@ export function adminRouter() {
         listRecentReceipts(req.shopId, 25),
         listClaimBlocks(req.shopId),
       ]);
+      const quietHours = await hoursSinceLastReceipt(req.shopId);
       res.set('Cache-Control', 'no-store').send(
         dashboardPage({
           shop,
@@ -105,6 +108,7 @@ export function adminRouter() {
           providers,
           receipts,
           blocks,
+          quietHours,
           baseUrl: baseUrl(),
           notice: req.query.mapped ? `Mapped to ${req.query.mapped}.` : null,
         }),
@@ -124,6 +128,31 @@ export function adminRouter() {
       res.redirect(
         302,
         `/admin/${encodeURIComponent(req.shopId)}?mapped=${encodeURIComponent(tillId)}`,
+      );
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  /* ---------------------------------------------------------- erasure --- */
+
+  r.post('/:shopId/erase', requireShopSession, async (req, res, next) => {
+    try {
+      // Typing the id is the guard against a mis-click deleting a live shop.
+      if (String(req.body?.confirm ?? '').trim() !== req.shopId) {
+        return res.status(400).send('Type the shop id exactly to confirm erasure.');
+      }
+      const removed = await eraseShop(req.shopId);
+      clearSessionCookie(res);
+      res.status(200).send(
+        `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+         <title>Erased</title>
+         <body style="font-family:system-ui;background:#eaf4fb;color:#0a1f3c;padding:14vh 20px;text-align:center">
+           <h1 style="font-size:24px">Erased</h1>
+           <p style="color:#6b8296">${removed} receipt${removed === 1 ? '' : 's'} and all settings for this shop
+           have been deleted. Customer links no longer work.</p>
+           <p><a href="/" style="color:#1a6fa8">Back to TapReceipt</a></p>
+         </body>`,
       );
     } catch (e) {
       next(e);
@@ -246,9 +275,8 @@ export function adminRouter() {
       // even with a correct id.
       if (!receipt || receipt.shopId !== req.shopId) return res.status(404).send('Receipt not found.');
       const shop = await getShop(req.shopId);
-      res
-        .set('Cache-Control', 'no-store')
-        .send(receiptDetailPage({ shop, receipt, baseUrl: baseUrl() }));
+      const html = await receiptDetailPage({ shop, receipt, baseUrl: baseUrl() });
+      res.set('Cache-Control', 'no-store').send(html);
     } catch (e) {
       next(e);
     }

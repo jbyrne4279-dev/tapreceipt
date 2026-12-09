@@ -242,6 +242,26 @@ export function settingsPage({ shop, claimWindow, notice, error }) {
          <tr><td class="muted">Name</td><td>${esc(shop.name)}</td></tr>
          <tr><td class="muted">Shop id</td><td><code>${esc(shop.shopId)}</code></td></tr>
        </tbody></table>
+     </div>
+
+     <div class="card"><h2>Data retention</h2>
+       <p class="hint" style="margin-bottom:0">Receipts are available for 30 days, then deleted
+       outright rather than hidden. After that neither you nor the customer can retrieve them,
+       which is what the <a href="/privacy">privacy notice</a> promises.</p>
+     </div>
+
+     <div class="card" style="border-left:4px solid #b3261e"><h2>Erase this shop</h2>
+       <p class="hint">Deletes the shop, every receipt, your connections, till mappings and logo.
+       Customer receipt links stop working immediately. This is the erasure route required under
+       UK GDPR, and it cannot be undone.</p>
+       <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/erase"
+             onsubmit="return confirm('Erase ${esc(shop.name)} and every receipt? This cannot be undone.')">
+         <p class="muted" style="margin:0 0 10px">Type the shop id <code>${esc(shop.shopId)}</code> to confirm.</p>
+         <div class="row">
+           <input name="confirm" placeholder="${esc(shop.shopId)}" autocomplete="off" style="width:220px">
+           <button class="danger" type="submit">Erase everything</button>
+         </div>
+       </form>
      </div>`,
   );
 }
@@ -302,7 +322,7 @@ export function receiptsListPage({ shop, receipts, query }) {
   );
 }
 
-export function receiptDetailPage({ shop, receipt, baseUrl }) {
+export async function receiptDetailPage({ shop, receipt, baseUrl }) {
   const r = receipt;
   const items = r.items.length
     ? r.items
@@ -313,6 +333,10 @@ export function receiptDetailPage({ shop, receipt, baseUrl }) {
         )
         .join('')
     : `<tr><td colspan="2" class="muted">No line items — this provider reported only a total.</td></tr>`;
+
+  const qrSvg = await QRCode.toString(`${baseUrl}/receipt/${receipt.id}`, {
+    type: 'svg', margin: 1, width: 180,
+  });
 
   const refundRow =
     r.refundedPence > 0
@@ -346,6 +370,12 @@ export function receiptDetailPage({ shop, receipt, baseUrl }) {
          <a href="${esc(baseUrl)}/receipt/${esc(r.id)}" target="_blank" rel="noopener">
            <code>${esc(baseUrl)}/receipt/${esc(r.id)}</code></a><br>
          Opening it does not consume anyone's tap.</p>
+     </div>
+
+     <div class="card"><h2>Customer missed the tap?</h2>
+       <p class="hint">Show them this code to scan. It opens the same receipt, and works after the
+       tap window has closed — so a customer who was too slow at the till still gets their receipt.</p>
+       <div class="nfc" style="max-width:220px">${qrSvg}</div>
      </div>
 
      <p><a href="/admin/${encodeURIComponent(shop.shopId)}/receipts">&larr; All receipts</a></p>`,

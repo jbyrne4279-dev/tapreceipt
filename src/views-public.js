@@ -54,7 +54,9 @@ export const landingPage = () =>
     </div>
 
     <p class="muted">Already set up? <a href="/signup">Create another shop</a>, or open your
-    dashboard at <code>/admin/your-shop-id</code>.</p>`,
+    dashboard at <code>/admin/your-shop-id</code>.</p>
+    <p class="muted" style="margin-top:28px"><a href="/privacy">Privacy</a> &middot;
+    <a href="/terms">Terms</a></p>`,
   );
 
 export const signupPage = (error, values = {}) =>
@@ -96,5 +98,82 @@ export const signupDonePage = ({ shopId, name, token, baseUrl }) =>
          <li>Connect a payment provider, then take one test payment.</li>
          <li>The terminal appears on the dashboard. Map it to a till and encode its card.</li>
        </ol>
+     </div>`,
+  );
+
+/* ---------------------------------------------------- legal pages --- */
+
+const legalShell = (title, body) =>
+  shell(
+    `${title} — TapReceipt`,
+    `<h1 style="font-size:26px;margin:0 0 6px">${esc(title)}</h1>
+     <p class="muted" style="margin-top:0">Last updated 9 December 2026</p>
+     ${body}
+     <p class="muted"><a href="/">Back</a></p>`,
+  );
+
+export const privacyPage = ({ retentionDays = 30 } = {}) =>
+  legalShell(
+    'Privacy',
+    `<div class="card"><h2>What a receipt holds</h2>
+       <p class="muted" style="margin:0">A TapReceipt receipt holds what the shop's till or payment
+       system sent: the items, the amount, the time, and which till it came from. It does not hold
+       your name, email, phone number or card number, and TapReceipt never asks you for them. That
+       is the point of tapping rather than giving an address.</p>
+     </div>
+
+     <div class="card"><h2>How long it is kept</h2>
+       <p class="muted" style="margin:0">A receipt is available for ${esc(retentionDays)} days from
+       the sale, then deleted. Deleted means removed from the database, not hidden. After that the
+       link stops working and the data is gone, including for the shop.</p>
+     </div>
+
+     <div class="card"><h2>Who can see it</h2>
+       <p class="muted" style="margin:0">A receipt lives at a long random web address. Anyone with
+       that address can open it, so treat the link as you would the paper receipt — if you share it,
+       you share the purchase. The shop can see its own receipts in its dashboard. TapReceipt does
+       not sell data or use it for advertising.</p>
+     </div>
+
+     <div class="card"><h2>Your rights</h2>
+       <p class="muted" style="margin:0">Under UK GDPR you can ask for a copy of your data, ask for
+       it to be corrected, or ask for it to be erased before the ${esc(retentionDays)} days are up.
+       A receipt is the shop's record, so ask the shop that issued it — they can delete it from
+       their dashboard, and they can erase their entire account and every receipt in it. If a shop
+       will not act, contact the ICO at ico.org.uk.</p>
+     </div>
+
+     <div class="card"><h2>Cookies</h2>
+       <p class="muted" style="margin:0">Opening a receipt sets no cookies and runs no analytics or
+       trackers. Shop owners signing into the dashboard get one cookie that keeps them signed in;
+       it does nothing else.</p>
+     </div>`,
+  );
+
+export const termsPage = () =>
+  legalShell(
+    'Terms',
+    `<div class="card"><h2>What this is</h2>
+       <p class="muted" style="margin:0">TapReceipt delivers digital receipts on behalf of a shop.
+       The shop decides what its receipts say. TapReceipt passes on what its till or payment system
+       sends and does not check whether it is right.</p>
+     </div>
+
+     <div class="card"><h2>If something is wrong with a purchase</h2>
+       <p class="muted" style="margin:0">Refunds, faulty goods and returns are between you and the
+       shop. TapReceipt cannot change a receipt, issue a refund or settle a dispute.</p>
+     </div>
+
+     <div class="card"><h2>Availability</h2>
+       <p class="muted" style="margin:0">Receipts are available for 30 days and the service is
+       provided as-is, without a guarantee of uptime. Keep a copy of anything you need — the Save
+       as image button on every receipt exists for that.</p>
+     </div>
+
+     <div class="card"><h2>For shops</h2>
+       <p class="muted" style="margin:0">You are the data controller for your receipts; TapReceipt
+       processes them for you. Keep your access token secret: anyone holding it can see your
+       receipts and change your settings. You can erase your account and all of its data at any
+       time from Settings, and that cannot be undone.</p>
      </div>`,
   );
