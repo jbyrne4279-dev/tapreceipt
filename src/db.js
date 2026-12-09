@@ -23,6 +23,7 @@ const mem = {
 };
 
 export function resetMemory() {
+  brandingCache.clear();
   mem.receipts = [];
   mem.providers = new Map();
   mem.tills = new Map();
@@ -542,4 +543,39 @@ export async function setClaimWindowSeconds(shopId, seconds) {
     .update({ claim_window_seconds: seconds })
     .eq('shop_id', shopId);
   if (error) throw error;
+}
+
+/** Receipt branding, stored per shop as JSON. */
+export async function getBranding(shopId) {
+  if (!sb) return mem.shops.get(shopId)?.branding ?? {};
+  const { data, error } = await sb
+    .from('shops')
+    .select('branding')
+    .eq('shop_id', shopId)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.branding ?? {};
+}
+
+export async function setBranding(shopId, branding) {
+  if (!sb) {
+    const s = mem.shops.get(shopId);
+    if (s) s.branding = branding;
+    brandingCache.delete(shopId);
+    return;
+  }
+  const { error } = await sb.from('shops').update({ branding }).eq('shop_id', shopId);
+  if (error) throw error;
+  brandingCache.delete(shopId);
+}
+
+// Receipt pages are read far more often than branding changes.
+const brandingCache = new Map();
+
+export async function getBrandingCached(shopId) {
+  const hit = brandingCache.get(shopId);
+  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.branding;
+  const branding = await getBranding(shopId).catch(() => ({}));
+  brandingCache.set(shopId, { branding, at: Date.now() });
+  return branding;
 }

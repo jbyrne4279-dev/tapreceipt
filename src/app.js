@@ -8,6 +8,7 @@ import {
   claimLatestForTill,
   getReceipt,
   getShopName,
+  getBrandingCached,
   markRefunded,
   getClaimWindowSeconds,
   noteClaimBlock,
@@ -176,8 +177,13 @@ export function createApp() {
       if (expired) {
         return res.status(410).send(messagePage('Receipt expired', 'Receipts are kept for 30 days.'));
       }
-      const shopName = await getShopName(receipt.shopId);
-      res.set('Cache-Control', 'private, max-age=300').send(receiptPage(receipt, shopName));
+      const [shopName, branding] = await Promise.all([
+        getShopName(receipt.shopId),
+        getBrandingCached(receipt.shopId),
+      ]);
+      res
+        .set('Cache-Control', 'private, max-age=300')
+        .send(receiptPage(receipt, shopName, branding));
     } catch (e) {
       next(e);
     }

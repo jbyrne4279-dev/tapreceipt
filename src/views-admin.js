@@ -116,6 +116,8 @@ export function dashboardPage({ shop, stats, tills, unmapped, providers, receipt
      <div class="sub">${esc(shop.shopId)} &middot; <a href="/admin/${encodeURIComponent(shop.shopId)}/logout">Sign out</a></div>
      <nav>
        <a href="/admin/${encodeURIComponent(shop.shopId)}" class="on">Overview</a>
+       <a href="/admin/${encodeURIComponent(shop.shopId)}/receipts">Receipts</a>
+       <a href="/admin/${encodeURIComponent(shop.shopId)}/branding">Receipt design</a>
        <a href="/admin/${encodeURIComponent(shop.shopId)}/connections">Connections</a>
        <a href="/admin/${encodeURIComponent(shop.shopId)}/cards">NFC cards</a>
        <a href="/admin/${encodeURIComponent(shop.shopId)}/settings">Settings</a>
@@ -159,7 +161,7 @@ export function dashboardPage({ shop, stats, tills, unmapped, providers, receipt
            ? receipts
                .map(
                  (r) => `<tr>
-                   <td>${esc(timeShort(r.createdAt))}</td>
+                   <td><a href="/admin/${encodeURIComponent(shop.shopId)}/receipts/${esc(r.id)}">${esc(timeShort(r.createdAt))}</a></td>
                    <td>${esc(r.tillId)}</td>
                    <td>${money(r.amountPence)}</td>
                    <td>${receiptStatus(r)}</td>

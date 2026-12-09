@@ -79,7 +79,21 @@ Shops sign in at `/admin/<shopId>` and manage everything themselves:
 - **NFC cards** — terminals appear here the first time they report a payment, so nobody has to
   hunt for a device id. Link one to a till and get the URL to encode, plus a QR of the same link
   for testing without a card.
+- **Receipts** — every receipt, openable to see exactly what the customer saw, with provider,
+  terminal, collection and refund state. Scoped by shop: a valid session cannot reach another
+  shop's receipt even with a correct id.
+- **Receipt design** — logo, accent colour, address, phone, VAT rate and number, an offer block,
+  returns policy and thank-you message, with a live preview of a sample sale.
 - **Settings** — the receipt collection window.
+
+### Branding is untrusted input
+
+Everything on the Receipt design page is typed by a shop and rendered on a page customers open,
+so `branding.js` validates on the way in as well as escaping on the way out. Colours must match
+a hex pattern and logo URLs must parse as `https:`, because escaping alone does not save a value
+interpolated into a style block or an `href` — a `javascript:` URL is still a `javascript:` URL
+after HTML-escaping. VAT is extracted from the gross total rather than added to it, since UK
+retail prices include it.
 
 ## Protecting the tap URL
 

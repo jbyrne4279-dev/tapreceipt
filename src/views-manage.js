@@ -47,6 +47,8 @@ export const page = (title, shopId, active, body) => `<!doctype html>
   <div class="sub">${esc(shopId)} &middot; <a href="/admin/${encodeURIComponent(shopId)}/logout">Sign out</a></div>
   <nav>
     <a href="/admin/${encodeURIComponent(shopId)}" class="${active === 'overview' ? 'on' : ''}">Overview</a>
+    <a href="/admin/${encodeURIComponent(shopId)}/receipts" class="${active === 'receipts' ? 'on' : ''}">Receipts</a>
+    <a href="/admin/${encodeURIComponent(shopId)}/branding" class="${active === 'branding' ? 'on' : ''}">Receipt design</a>
     <a href="/admin/${encodeURIComponent(shopId)}/connections" class="${active === 'connections' ? 'on' : ''}">Connections</a>
     <a href="/admin/${encodeURIComponent(shopId)}/cards" class="${active === 'cards' ? 'on' : ''}">NFC cards</a>
     <a href="/admin/${encodeURIComponent(shopId)}/settings" class="${active === 'settings' ? 'on' : ''}">Settings</a>
@@ -241,5 +243,164 @@ export function settingsPage({ shop, claimWindow, notice, error }) {
          <tr><td class="muted">Shop id</td><td><code>${esc(shop.shopId)}</code></td></tr>
        </tbody></table>
      </div>`,
+  );
+}
+
+/* -------------------------------------------------------- receipts --- */
+
+const money2 = (pence, currency = 'GBP') =>
+  new Intl.NumberFormat('en-GB', { style: 'currency', currency }).format(pence / 100);
+
+const when = (iso) =>
+  new Date(iso).toLocaleString('en-GB', {
+    day: '2-digit', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London',
+  });
+
+function statusCell(r) {
+  if (r.refundedPence > 0) {
+    return r.refundedPence >= r.amountPence
+      ? '<span style="color:#b3261e">Refunded</span>'
+      : '<span style="color:#8a5a00">Part refunded</span>';
+  }
+  return r.claimedAt
+    ? '<span style="color:#43a047">Collected</span>'
+    : '<span class="muted">Not collected</span>';
+}
+
+export function receiptsListPage({ shop, receipts }) {
+  const rows = receipts.length
+    ? receipts
+        .map(
+          (r) => `<tr>
+            <td><a href="/admin/${encodeURIComponent(shop.shopId)}/receipts/${esc(r.id)}">${esc(when(r.createdAt))}</a></td>
+            <td>${esc(r.tillId)}</td>
+            <td>${esc(r.provider)}</td>
+            <td>${money2(r.amountPence, r.currency)}</td>
+            <td>${statusCell(r)}</td>
+          </tr>`,
+        )
+        .join('')
+    : `<tr><td colspan="5" class="muted">No receipts yet.</td></tr>`;
+
+  return page(
+    shop.name,
+    shop.shopId,
+    'receipts',
+    `<div class="card"><h2>Receipts</h2>
+       <p class="hint">The last 100. Open one to see exactly what the customer sees.</p>
+       <table><thead><tr><th>When</th><th>Till</th><th>Provider</th><th>Amount</th><th>Status</th></tr></thead>
+       <tbody>${rows}</tbody></table>
+     </div>`,
+  );
+}
+
+export function receiptDetailPage({ shop, receipt, baseUrl }) {
+  const r = receipt;
+  const items = r.items.length
+    ? r.items
+        .map(
+          (i) =>
+            `<tr><td>${i.qty > 1 ? `${esc(i.qty)} &times; ` : ''}${esc(i.name)}</td>
+             <td style="text-align:right">${money2(i.unitPence * i.qty, r.currency)}</td></tr>`,
+        )
+        .join('')
+    : `<tr><td colspan="2" class="muted">No line items — this provider reported only a total.</td></tr>`;
+
+  const refundRow =
+    r.refundedPence > 0
+      ? `<tr><td class="muted">Refunded</td><td>${money2(r.refundedPence, r.currency)} on ${esc(when(r.refundedAt))}</td></tr>`
+      : '';
+
+  return page(
+    shop.name,
+    shop.shopId,
+    'receipts',
+    `<div class="card">
+       <h2>Receipt</h2>
+       <table><tbody>
+         <tr><td class="muted" style="width:170px">Issued</td><td>${esc(when(r.createdAt))}</td></tr>
+         <tr><td class="muted">Till</td><td>${esc(r.tillId)}</td></tr>
+         <tr><td class="muted">Provider</td><td>${esc(r.provider)}</td></tr>
+         <tr><td class="muted">Status</td><td>${statusCell(r)}</td></tr>
+         <tr><td class="muted">Collected</td><td>${r.claimedAt ? esc(when(r.claimedAt)) : '<span class="muted">Not yet</span>'}</td></tr>
+         ${refundRow}
+         <tr><td class="muted">Available until</td><td>${esc(when(r.expiresAt))}</td></tr>
+       </tbody></table>
+     </div>
+
+     <div class="card"><h2>What the customer sees</h2>
+       <table><tbody>${items}
+         <tr><td style="font-weight:700;padding-top:12px">Total</td>
+             <td style="text-align:right;font-weight:700;padding-top:12px">${money2(r.amountPence, r.currency)}</td></tr>
+       </tbody></table>
+       <p class="hint" style="margin:16px 0 0">Customer link:
+         <a href="${esc(baseUrl)}/receipt/${esc(r.id)}" target="_blank" rel="noopener">
+           <code>${esc(baseUrl)}/receipt/${esc(r.id)}</code></a><br>
+         Opening it does not consume anyone's tap.</p>
+     </div>
+
+     <p><a href="/admin/${encodeURIComponent(shop.shopId)}/receipts">&larr; All receipts</a></p>`,
+  );
+}
+
+/* -------------------------------------------------------- branding --- */
+
+export function brandingPage({ shop, branding, previewHtml, notice, error }) {
+  const v = (k) => esc(branding?.[k] ?? '');
+  return page(
+    shop.name,
+    shop.shopId,
+    'branding',
+    `${flash(notice, error)}
+     <div style="display:grid;grid-template-columns:1fr 420px;gap:20px;align-items:start" class="split">
+       <div>
+         <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/branding">
+           <div class="card"><h2>Header</h2>
+             <p class="hint">What sits at the top of every receipt, like the letterhead on a paper one.</p>
+             <label>Logo URL <span class="muted">(https, optional)</span></label>
+             <input name="logoUrl" value="${v('logoUrl')}" placeholder="https://yourshop.co.uk/logo.png" style="width:100%;margin-bottom:12px">
+             <label>Address or strapline</label>
+             <input name="headerLine" value="${v('headerLine')}" maxlength="80" placeholder="12 High Street, Leeds LS1 1AA" style="width:100%;margin-bottom:12px">
+             <label>Phone</label>
+             <input name="phone" value="${v('phone')}" maxlength="40" placeholder="0113 496 0000" style="width:100%;margin-bottom:12px">
+             <label>Accent colour</label>
+             <input name="accentColour" value="${esc(branding?.accentColour ?? '#1a6fa8')}" placeholder="#1a6fa8" style="width:140px">
+           </div>
+
+           <div class="card"><h2>VAT</h2>
+             <p class="hint">UK prices include VAT, so this is shown as the amount already inside the total.</p>
+             <label>VAT rate %</label>
+             <input name="vatRate" value="${v('vatRate')}" placeholder="20" style="width:110px;margin-bottom:12px">
+             <label>VAT number</label>
+             <input name="vatNumber" value="${v('vatNumber')}" maxlength="30" placeholder="GB123456789" style="width:100%">
+           </div>
+
+           <div class="card"><h2>Offer</h2>
+             <p class="hint">A deal or message shown above the items — the part of a paper receipt people actually read.</p>
+             <label>Offer or message</label>
+             <input name="promoText" value="${v('promoText')}" maxlength="200" placeholder="10% off your next visit with this receipt" style="width:100%;margin-bottom:12px">
+             <label>Link <span class="muted">(optional)</span></label>
+             <input name="promoUrl" value="${v('promoUrl')}" placeholder="https://yourshop.co.uk/offers" style="width:100%">
+           </div>
+
+           <div class="card"><h2>Small print</h2>
+             <label>Returns policy</label>
+             <input name="returnsPolicy" value="${v('returnsPolicy')}" maxlength="300" placeholder="Returns accepted within 28 days with this receipt." style="width:100%;margin-bottom:12px">
+             <label>Thank-you message</label>
+             <input name="footerText" value="${v('footerText')}" maxlength="200" placeholder="Thanks for shopping with us." style="width:100%;margin-bottom:16px">
+             <button type="submit">Save branding</button>
+           </div>
+         </form>
+       </div>
+
+       <div class="card" style="position:sticky;top:16px">
+         <h2>Preview</h2>
+         <p class="hint">A sample sale, shown exactly as a customer would see it.</p>
+         <iframe srcdoc="${esc(previewHtml)}" style="width:100%;height:560px;border:1px solid #e3eef7;border-radius:10px;background:#eaf4fb"
+                 sandbox referrerpolicy="no-referrer" title="Receipt preview"></iframe>
+       </div>
+     </div>
+     <style>@media (max-width:860px){.split{grid-template-columns:1fr !important}}</style>`,
   );
 }

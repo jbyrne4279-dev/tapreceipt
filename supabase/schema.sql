@@ -9,6 +9,7 @@ create table if not exists shops (
   email          text,
   created_via    text not null default 'admin',
   claim_window_seconds integer not null default 25,
+  branding       jsonb not null default '{}'::jsonb,
   created_at     timestamptz not null default now()
 );
 

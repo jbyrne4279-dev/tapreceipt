@@ -7,6 +7,9 @@ import {
   listShopProviders,
   listRecentReceipts,
   listClaimBlocks,
+  getReceipt,
+  getBranding,
+  setBranding,
   addTillMapping,
   listTillMappings,
   removeTillMapping,
@@ -17,7 +20,16 @@ import {
   setClaimWindowSeconds,
 } from './db.js';
 import { providers, listProviders } from './providers/index.js';
-import { connectionsPage, cardsPage, settingsPage } from './views-manage.js';
+import {
+  connectionsPage,
+  cardsPage,
+  settingsPage,
+  receiptsListPage,
+  receiptDetailPage,
+  brandingPage,
+} from './views-manage.js';
+import { receiptPage } from './views.js';
+import { parseBranding, InvalidBranding } from './branding.js';
 import {
   hashToken,
   constantTimeEqual,
@@ -28,6 +40,7 @@ import {
 import { loginPage, dashboardPage } from './views-admin.js';
 
 const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function adminRouter() {
   const r = express.Router();
@@ -105,6 +118,98 @@ export function adminRouter() {
         302,
         `/admin/${encodeURIComponent(req.shopId)}?mapped=${encodeURIComponent(tillId)}`,
       );
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  /* --------------------------------------------------------- branding --- */
+
+  // A sample sale, so the preview shows real layout rather than an empty shell.
+  const SAMPLE = {
+    id: '00000000-0000-4000-8000-000000000000',
+    shopId: 'preview',
+    tillId: 'till1',
+    amountPence: 1297,
+    currency: 'GBP',
+    items: [
+      { name: 'Flat white', qty: 1, unitPence: 320 },
+      { name: 'Almond croissant', qty: 2, unitPence: 340 },
+      { name: 'Sparkling water', qty: 1, unitPence: 297 },
+    ],
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString(),
+    claimedAt: null,
+    refundedAt: null,
+    refundedPence: null,
+  };
+
+  const renderBranding = async (req, res, { branding, notice, error, status = 200 }) => {
+    const shop = await getShop(req.shopId);
+    res.status(status).set('Cache-Control', 'no-store').send(
+      brandingPage({
+        shop,
+        branding,
+        previewHtml: receiptPage(SAMPLE, shop.name, branding),
+        notice,
+        error,
+      }),
+    );
+  };
+
+  r.get('/:shopId/branding', requireShopSession, async (req, res, next) => {
+    try {
+      await renderBranding(req, res, {
+        branding: await getBranding(req.shopId),
+        notice: req.query.ok ? 'Saved.' : null,
+      });
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  r.post('/:shopId/branding', requireShopSession, async (req, res, next) => {
+    try {
+      let branding;
+      try {
+        branding = parseBranding(req.body);
+      } catch (e) {
+        if (e instanceof InvalidBranding) {
+          // Keep what they typed so nothing is lost correcting one field.
+          return renderBranding(req, res, { branding: req.body, error: e.message, status: 400 });
+        }
+        throw e;
+      }
+      await setBranding(req.shopId, branding);
+      res.redirect(302, `/admin/${encodeURIComponent(req.shopId)}/branding?ok=1`);
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  /* --------------------------------------------------------- receipts --- */
+
+  r.get('/:shopId/receipts', requireShopSession, async (req, res, next) => {
+    try {
+      const shop = await getShop(req.shopId);
+      const receipts = await listRecentReceipts(req.shopId, 100);
+      res.set('Cache-Control', 'no-store').send(receiptsListPage({ shop, receipts }));
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  r.get('/:shopId/receipts/:id', requireShopSession, async (req, res, next) => {
+    try {
+      if (!UUID_RE.test(req.params.id)) return res.status(404).send('Receipt not found.');
+      const { receipt } = await getReceipt(req.params.id);
+      // Scope by shop: a valid session must not reach another shop's receipt,
+      // even with a correct id.
+      if (!receipt || receipt.shopId !== req.shopId) return res.status(404).send('Receipt not found.');
+      const shop = await getShop(req.shopId);
+      res
+        .set('Cache-Control', 'no-store')
+        .send(receiptDetailPage({ shop, receipt, baseUrl: baseUrl() }));
     } catch (e) {
       next(e);
     }
