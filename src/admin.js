@@ -6,8 +6,18 @@ import {
   listUnmappedDevices,
   listShopProviders,
   listRecentReceipts,
+  listClaimBlocks,
   addTillMapping,
+  listTillMappings,
+  removeTillMapping,
+  upsertShopProvider,
+  setProviderEnabled,
+  removeShopProvider,
+  getClaimWindowSeconds,
+  setClaimWindowSeconds,
 } from './db.js';
+import { providers, listProviders } from './providers/index.js';
+import { connectionsPage, cardsPage, settingsPage } from './views-manage.js';
 import {
   hashToken,
   constantTimeEqual,
@@ -58,12 +68,13 @@ export function adminRouter() {
     try {
       const shop = await getShop(req.shopId);
       if (!shop) return res.status(404).send('Not found');
-      const [stats, tills, unmapped, providers, receipts] = await Promise.all([
+      const [stats, tills, unmapped, providers, receipts, blocks] = await Promise.all([
         getShopStats(req.shopId),
         listTills(req.shopId),
         listUnmappedDevices(req.shopId),
         listShopProviders(req.shopId),
         listRecentReceipts(req.shopId, 25),
+        listClaimBlocks(req.shopId),
       ]);
       res.set('Cache-Control', 'no-store').send(
         dashboardPage({
@@ -73,6 +84,7 @@ export function adminRouter() {
           unmapped,
           providers,
           receipts,
+          blocks,
           baseUrl: baseUrl(),
           notice: req.query.mapped ? `Mapped to ${req.query.mapped}.` : null,
         }),
@@ -93,6 +105,132 @@ export function adminRouter() {
         302,
         `/admin/${encodeURIComponent(req.shopId)}?mapped=${encodeURIComponent(tillId)}`,
       );
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  /* ------------------------------------------------------ connections --- */
+
+  r.get('/:shopId/connections', requireShopSession, async (req, res, next) => {
+    try {
+      const shop = await getShop(req.shopId);
+      const configured = await listShopProviders(req.shopId);
+      res.set('Cache-Control', 'no-store').send(
+        connectionsPage({
+          shop,
+          configured,
+          catalogue: listProviders(),
+          baseUrl: baseUrl(),
+          notice: req.query.ok ? String(req.query.ok).slice(0, 120) : null,
+        }),
+      );
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  r.post('/:shopId/connections/:provider', requireShopSession, async (req, res, next) => {
+    try {
+      const { provider } = req.params;
+      const adapter = providers[provider];
+      if (!adapter) return res.status(404).send('Unknown provider');
+
+      const secret = String(req.body?.secret ?? '').trim();
+      if (!secret) return res.status(400).send('A signing secret is required.');
+
+      const config = { ...(adapter.defaultConfig ?? {}) };
+      for (const [k, v] of Object.entries(req.body ?? {})) {
+        if (k.startsWith('cfg_')) config[k.slice(4)] = String(v);
+      }
+      // Square signs its own notification URL, so it must match ours exactly.
+      if (provider === 'square') config.notificationUrl = `${baseUrl()}/webhook/square/${req.shopId}`;
+
+      await upsertShopProvider(req.shopId, provider, secret, config);
+      res.redirect(302, `/admin/${encodeURIComponent(req.shopId)}/connections?ok=${encodeURIComponent(`${adapter.label} connected.`)}`);
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  r.post('/:shopId/connections/:provider/toggle', requireShopSession, async (req, res, next) => {
+    try {
+      const current = (await listShopProviders(req.shopId)).find((p) => p.provider === req.params.provider);
+      if (!current) return res.status(404).send('Not connected');
+      await setProviderEnabled(req.shopId, req.params.provider, !current.enabled);
+      res.redirect(302, `/admin/${encodeURIComponent(req.shopId)}/connections?ok=${encodeURIComponent(current.enabled ? 'Paused.' : 'Resumed.')}`);
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  r.post('/:shopId/connections/:provider/remove', requireShopSession, async (req, res, next) => {
+    try {
+      await removeShopProvider(req.shopId, req.params.provider);
+      res.redirect(302, `/admin/${encodeURIComponent(req.shopId)}/connections?ok=${encodeURIComponent('Disconnected.')}`);
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  /* ------------------------------------------------------------ cards --- */
+
+  r.get('/:shopId/cards', requireShopSession, async (req, res, next) => {
+    try {
+      const shop = await getShop(req.shopId);
+      const [mappings, unmapped] = await Promise.all([
+        listTillMappings(req.shopId),
+        listUnmappedDevices(req.shopId),
+      ]);
+      const html = await cardsPage({
+        shop,
+        mappings,
+        unmapped,
+        baseUrl: baseUrl(),
+        notice: req.query.ok ? String(req.query.ok).slice(0, 120) : null,
+      });
+      res.set('Cache-Control', 'no-store').send(html);
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  r.post('/:shopId/cards/unmap', requireShopSession, async (req, res, next) => {
+    try {
+      const { provider, deviceRef } = req.body ?? {};
+      if (!provider || !deviceRef) return res.status(400).send('Missing terminal.');
+      await removeTillMapping(req.shopId, String(provider), String(deviceRef));
+      res.redirect(302, `/admin/${encodeURIComponent(req.shopId)}/cards?ok=${encodeURIComponent('Unlinked.')}`);
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  /* --------------------------------------------------------- settings --- */
+
+  r.get('/:shopId/settings', requireShopSession, async (req, res, next) => {
+    try {
+      const shop = await getShop(req.shopId);
+      res.set('Cache-Control', 'no-store').send(
+        settingsPage({
+          shop,
+          claimWindow: await getClaimWindowSeconds(req.shopId),
+          notice: req.query.ok ? String(req.query.ok).slice(0, 120) : null,
+        }),
+      );
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  r.post('/:shopId/settings', requireShopSession, async (req, res, next) => {
+    try {
+      const n = Number.parseInt(req.body?.claimWindow, 10);
+      if (!Number.isFinite(n) || n < 10 || n > 300) {
+        return res.status(400).send('Collection window must be between 10 and 300 seconds.');
+      }
+      await setClaimWindowSeconds(req.shopId, n);
+      res.redirect(302, `/admin/${encodeURIComponent(req.shopId)}/settings?ok=${encodeURIComponent('Saved.')}`);
     } catch (e) {
       next(e);
     }

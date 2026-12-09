@@ -31,6 +31,10 @@ const shell = (title, body) => `<!doctype html>
   .err{background:#fdecea;color:#b3261e;padding:10px 14px;border-radius:8px;font-size:14px;margin-bottom:14px}
   .login{max-width:380px;margin:12vh auto}
   a{color:#1a6fa8}
+  nav{display:flex;gap:4px;margin:14px 0 22px;flex-wrap:wrap}
+  nav a{padding:8px 15px;border-radius:9px;text-decoration:none;color:#3d5a73;font-size:14px;font-weight:500}
+  nav a.on{background:#1a6fa8;color:#fff}
+  nav a:hover:not(.on){background:#dceaf5}
 </style></head><body><div class="wrap">${body}</div></body></html>`;
 
 export const loginPage = (shopId, error) =>
@@ -64,7 +68,7 @@ function receiptStatus(r) {
     : '<span class="muted">Not collected</span>';
 }
 
-export function dashboardPage({ shop, stats, tills, unmapped, providers, receipts, baseUrl, notice }) {
+export function dashboardPage({ shop, stats, tills, unmapped, providers, receipts, blocks, baseUrl, notice }) {
   // 11.2bn UK receipts a year produce ~28,000 tonnes of CO2 (Retail Times, 2024),
   // which is ~2.5g per receipt. Shown with its basis so it isn't a magic number.
   const co2Grams = Math.round(stats.count * 2.5);
@@ -110,6 +114,12 @@ export function dashboardPage({ shop, stats, tills, unmapped, providers, receipt
     shop.name,
     `<h1>${esc(shop.name)}</h1>
      <div class="sub">${esc(shop.shopId)} &middot; <a href="/admin/${encodeURIComponent(shop.shopId)}/logout">Sign out</a></div>
+     <nav>
+       <a href="/admin/${encodeURIComponent(shop.shopId)}" class="on">Overview</a>
+       <a href="/admin/${encodeURIComponent(shop.shopId)}/connections">Connections</a>
+       <a href="/admin/${encodeURIComponent(shop.shopId)}/cards">NFC cards</a>
+       <a href="/admin/${encodeURIComponent(shop.shopId)}/settings">Settings</a>
+     </nav>
      ${notice ? `<div class="card" style="border-left:4px solid #43a047">${esc(notice)}</div>` : ''}
 
      <div class="card"><h2>Last 30 days</h2>
@@ -121,6 +131,24 @@ export function dashboardPage({ shop, stats, tills, unmapped, providers, receipt
        </div>
        <p class="muted" style="margin-bottom:0">CO&#8322; estimated at 2.5&nbsp;g per receipt, from 28,000 tonnes across 11.2&nbsp;billion UK receipts a year (Retail Times, 2024).</p>
      </div>
+
+     ${
+       blocks?.length
+         ? `<div class="card" style="border-left:4px solid #f0a000">
+              <h2>Blocked claim attempts</h2>
+              <p class="muted" style="margin-top:0">Someone repeatedly tried to open a receipt at a till
+              with no recent payment, and was slowed down. A few is normal; a lot on one till is worth a look.</p>
+              <table><thead><tr><th>Till</th><th>Blocked</th><th>Last</th></tr></thead><tbody>
+              ${blocks
+                .map(
+                  (b) =>
+                    `<tr><td>${esc(b.till_id)}</td><td>${esc(b.blocked_count)}</td><td>${esc(timeShort(b.last_at))}</td></tr>`,
+                )
+                .join('')}
+              </tbody></table>
+            </div>`
+         : ''
+     }
 
      <div class="card"><h2>Devices waiting to be mapped</h2>${unmappedBlock}</div>
 

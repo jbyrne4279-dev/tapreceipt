@@ -9,7 +9,11 @@ import {
   getReceipt,
   getShopName,
   markRefunded,
+  getClaimWindowSeconds,
+  noteClaimBlock,
 } from './db.js';
+import { checkClaim, recordMiss, recordHit } from './claimguard.js';
+import { rateLimit } from './ratelimit.js';
 import { receiptPage, messagePage } from './views.js';
 import { adminRouter } from './admin.js';
 import { signupRouter } from './signup.js';
@@ -20,6 +24,13 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
+
+  // Railway (and most PaaS) terminate TLS at a proxy, so without this every
+  // request would appear to come from one address and the per-IP guards would
+  // punish real customers. Trust exactly one hop by default: trusting the whole
+  // chain would let a client forge X-Forwarded-For and dodge those same guards.
+  const hops = Number.parseInt(process.env.TRUST_PROXY ?? '1', 10);
+  app.set('trust proxy', Number.isFinite(hops) ? hops : 1);
 
   // Keep the raw bytes: signatures are computed over them, not the parsed JSON.
   app.use(
@@ -104,30 +115,55 @@ export function createApp() {
   });
 
   // The URL encoded on each NFC card. Customer taps -> lands here.
-  app.get('/r/:shopId/:tillId', async (req, res, next) => {
-    try {
-      const { shopId, tillId } = req.params;
-      if (!ID_RE.test(shopId) || !ID_RE.test(tillId)) {
-        return res.status(404).send(messagePage('Not found', 'This card is not recognised.'));
+  // This URL is public by design, so it carries both a blunt rate limit and a
+  // guard that backs off sources which keep missing (see claimguard.js).
+  app.get(
+    '/r/:shopId/:tillId',
+    // Generous: a whole shop can sit behind one NAT address on the shop WiFi.
+    rateLimit({ windowMs: 60_000, max: 40, key: (req) => `tap:${req.ip}` }),
+    async (req, res, next) => {
+      try {
+        const { shopId, tillId } = req.params;
+        if (!ID_RE.test(shopId) || !ID_RE.test(tillId)) {
+          return res.status(404).send(messagePage('Not found', 'This card is not recognised.'));
+        }
+
+        const gate = checkClaim(req.ip, shopId, tillId);
+        if (gate.blocked) {
+          return res
+            .status(429)
+            .set({ 'Cache-Control': 'no-store', 'Retry-After': String(gate.retryAfterSeconds) })
+            .send(
+              messagePage(
+                'Please wait a moment',
+                'Too many attempts from this connection. Try again shortly, or ask the cashier.',
+              ),
+            );
+        }
+
+        const windowSeconds = await getClaimWindowSeconds(shopId);
+        const receipt = await claimLatestForTill(shopId, tillId, windowSeconds);
+
+        if (!receipt) {
+          if (recordMiss(req.ip, shopId, tillId)) await noteClaimBlock(shopId, tillId);
+          return res
+            .status(404)
+            .set('Cache-Control', 'no-store')
+            .send(
+              messagePage(
+                'No recent receipt',
+                'We could not find a recent payment at this till. Please ask the cashier.',
+              ),
+            );
+        }
+
+        recordHit(req.ip, shopId, tillId);
+        res.set('Cache-Control', 'no-store').redirect(302, `/receipt/${receipt.id}`);
+      } catch (e) {
+        next(e);
       }
-      const windowSeconds = Number(process.env.CLAIM_WINDOW_SECONDS ?? 120);
-      const receipt = await claimLatestForTill(shopId, tillId, windowSeconds);
-      if (!receipt) {
-        return res
-          .status(404)
-          .set('Cache-Control', 'no-store')
-          .send(
-            messagePage(
-              'No recent receipt',
-              'We could not find a recent payment at this till. Please ask the cashier.',
-            ),
-          );
-      }
-      res.set('Cache-Control', 'no-store').redirect(302, `/receipt/${receipt.id}`);
-    } catch (e) {
-      next(e);
-    }
-  });
+    },
+  );
 
   // Permanent, unguessable receipt URL (valid for 30 days).
   app.get('/receipt/:id', async (req, res, next) => {

@@ -8,6 +8,7 @@ create table if not exists shops (
   admin_token_hash text,
   email          text,
   created_via    text not null default 'admin',
+  claim_window_seconds integer not null default 25,
   created_at     timestamptz not null default now()
 );
 
@@ -46,6 +47,16 @@ create table if not exists unmapped_devices (
   primary key (shop_id, provider, device_ref)
 );
 
+-- Written only when the claim guard blocks someone, so this stays small.
+create table if not exists claim_blocks (
+  shop_id       text not null references shops(shop_id) on delete cascade,
+  till_id       text not null,
+  day           date not null default (now() at time zone 'utc')::date,
+  blocked_count integer not null default 1,
+  last_at       timestamptz not null default now(),
+  primary key (shop_id, till_id, day)
+);
+
 create table if not exists receipts (
   id              uuid primary key default gen_random_uuid(),
   shop_id         text not null references shops(shop_id),
@@ -74,6 +85,7 @@ alter table shops            enable row level security;
 alter table shop_providers   enable row level security;
 alter table till_mappings    enable row level security;
 alter table unmapped_devices enable row level security;
+alter table claim_blocks     enable row level security;
 alter table receipts         enable row level security;
 
 -- Atomically hands the newest unclaimed receipt at a till to exactly one tapper.
@@ -120,4 +132,19 @@ grant select, insert, update, delete on public.shops            to service_role;
 grant select, insert, update, delete on public.shop_providers   to service_role;
 grant select, insert, update, delete on public.till_mappings    to service_role;
 grant select, insert, update, delete on public.unmapped_devices to service_role;
+grant select, insert, update, delete on public.claim_blocks     to service_role;
 grant select, insert, update, delete on public.receipts         to service_role;
+
+create or replace function note_claim_block(p_shop text, p_till text)
+returns void
+language sql
+set search_path = public
+as $$
+  insert into claim_blocks (shop_id, till_id)
+  values (p_shop, p_till)
+  on conflict (shop_id, till_id, day)
+  do update set blocked_count = claim_blocks.blocked_count + 1, last_at = now();
+$$;
+
+revoke execute on function note_claim_block(text, text) from public, anon, authenticated;
+grant execute on function note_claim_block(text, text) to service_role;

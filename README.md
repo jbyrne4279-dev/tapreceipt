@@ -45,6 +45,38 @@ original amount; the receipt then shows "Refunded in full" or the part refunded.
 A refund for a payment TapReceipt never saw is acknowledged rather than erroring,
 since the shop may have installed TapReceipt after that sale.
 
+## The shop website
+
+Shops sign in at `/admin/<shopId>` and manage everything themselves:
+
+- **Overview** — receipts issued and collected, CO2 not printed, recent receipts, blocked claim attempts.
+- **Connections** — connect, pause or disconnect each payment provider, with its webhook URL
+  shown ready to paste. Secrets are write-only: saved, never rendered back.
+- **NFC cards** — terminals appear here the first time they report a payment, so nobody has to
+  hunt for a device id. Link one to a till and get the URL to encode, plus a QR of the same link
+  for testing without a card.
+- **Settings** — the receipt collection window.
+
+## Protecting the tap URL
+
+The card URL is public by design: it's printed on a card on the counter, so anyone can scan it
+and try to claim the next customer's receipt. Three things make that impractical rather than
+trivial:
+
+1. The collection window defaults to 25 seconds, per shop.
+2. The tap URL is rate limited per IP.
+3. `claimguard.js` backs off sources that keep missing. A real customer taps once and succeeds;
+   someone fishing misses repeatedly, and earns an escalating cooldown. A success clears it.
+
+`TRUST_PROXY` (default 1) tells Express how many proxy hops to trust. It matters: behind
+Railway, without it every request looks like one IP and the guards would punish real customers.
+Trusting the whole chain instead would let a client forge `X-Forwarded-For` and dodge them.
+
+**What this does not do.** The guard is in memory, so it resets on deploy and doesn't span
+instances, and an attacker who rotates IPs defeats it. It raises the cost; it doesn't close the
+hole. Closing it properly needs something only the paying customer knows — the amount, or the
+last four digits — which costs the frictionless tap that is the whole point.
+
 ## Setup
 
     node scripts/setup.js providers                       # what's supported

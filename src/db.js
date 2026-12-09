@@ -19,6 +19,7 @@ const mem = {
   tills: new Map(),
   shops: new Map(),
   unmapped: new Map(),
+  blocks: new Map(),
 };
 
 export function resetMemory() {
@@ -27,11 +28,17 @@ export function resetMemory() {
   mem.tills = new Map();
   mem.shops = new Map();
   mem.unmapped = new Map();
+  mem.blocks = new Map();
 }
 
 /** Test/dev helper: create a shop in memory. */
-export function _setShop(shopId, name, adminTokenHash = null) {
-  mem.shops.set(shopId, { shop_id: shopId, name, admin_token_hash: adminTokenHash });
+export function _setShop(shopId, name, adminTokenHash = null, claimWindowSeconds = null) {
+  mem.shops.set(shopId, {
+    shop_id: shopId,
+    name,
+    admin_token_hash: adminTokenHash,
+    claim_window_seconds: claimWindowSeconds,
+  });
 }
 
 /** Test/dev helper: configure a provider for a shop in memory. */
@@ -151,6 +158,48 @@ export async function markRefunded(provider, providerTxnId, refundPence) {
     .eq('id', data.id);
   if (up.error) throw up.error;
   return true;
+}
+
+/** How long after a payment a tap can still claim it, per shop. */
+export async function getClaimWindowSeconds(shopId) {
+  const fallback = Number(process.env.CLAIM_WINDOW_SECONDS ?? 25);
+  if (!sb) {
+    const s = mem.shops.get(shopId);
+    return s?.claim_window_seconds ?? fallback;
+  }
+  const { data, error } = await sb
+    .from('shops')
+    .select('claim_window_seconds')
+    .eq('shop_id', shopId)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.claim_window_seconds ?? fallback;
+}
+
+/** Written only when the guard blocks someone, so this stays small. */
+export async function noteClaimBlock(shopId, tillId) {
+  if (!sb) {
+    const key = `${shopId}:${tillId}`;
+    const row = mem.blocks.get(key) ?? { shop_id: shopId, till_id: tillId, blocked_count: 0 };
+    row.blocked_count += 1;
+    row.last_at = new Date().toISOString();
+    mem.blocks.set(key, row);
+    return;
+  }
+  const { error } = await sb.rpc('note_claim_block', { p_shop: shopId, p_till: tillId });
+  if (error) console.error('noteClaimBlock failed', error);
+}
+
+export async function listClaimBlocks(shopId) {
+  if (!sb) return [...mem.blocks.values()].filter((b) => b.shop_id === shopId);
+  const { data, error } = await sb
+    .from('claim_blocks')
+    .select('till_id, blocked_count, last_at, day')
+    .eq('shop_id', shopId)
+    .order('last_at', { ascending: false })
+    .limit(10);
+  if (error) throw error;
+  return data;
 }
 
 /* ------------------------------------------------------------ dashboard --- */
@@ -406,4 +455,91 @@ export async function getReceipt(id) {
 export function _expireInMemory(id) {
   const row = mem.receipts.find((x) => x.id === id);
   if (row) row.expires_at = new Date(Date.now() - 1000).toISOString();
+}
+
+/* --------------------------------------------- connections management --- */
+
+/** Full till mappings, including each provider's own device reference. */
+export async function listTillMappings(shopId) {
+  if (!sb) {
+    return [...mem.tills.entries()]
+      .filter(([k]) => k.startsWith(`${shopId}:`))
+      .map(([k, tillId]) => {
+        const [, provider, ...rest] = k.split(':');
+        return { provider, device_ref: rest.join(':'), till_id: tillId };
+      })
+      .sort((a, b) => a.till_id.localeCompare(b.till_id));
+  }
+  const { data, error } = await sb
+    .from('till_mappings')
+    .select('provider, device_ref, till_id')
+    .eq('shop_id', shopId)
+    .order('till_id');
+  if (error) throw error;
+  return data;
+}
+
+export async function removeTillMapping(shopId, provider, deviceRef) {
+  if (!sb) {
+    mem.tills.delete(`${shopId}:${provider}:${deviceRef}`);
+    return;
+  }
+  const { error } = await sb
+    .from('till_mappings')
+    .delete()
+    .eq('shop_id', shopId)
+    .eq('provider', provider)
+    .eq('device_ref', deviceRef);
+  if (error) throw error;
+}
+
+export async function upsertShopProvider(shopId, provider, signingSecret, config = {}) {
+  if (!sb) {
+    mem.providers.set(`${shopId}:${provider}`, { signingSecret, config, enabled: true });
+    return;
+  }
+  const { error } = await sb
+    .from('shop_providers')
+    .upsert({ shop_id: shopId, provider, signing_secret: signingSecret, config, enabled: true });
+  if (error) throw error;
+}
+
+export async function setProviderEnabled(shopId, provider, enabled) {
+  if (!sb) {
+    const row = mem.providers.get(`${shopId}:${provider}`);
+    if (row) row.enabled = enabled;
+    return;
+  }
+  const { error } = await sb
+    .from('shop_providers')
+    .update({ enabled })
+    .eq('shop_id', shopId)
+    .eq('provider', provider);
+  if (error) throw error;
+}
+
+export async function removeShopProvider(shopId, provider) {
+  if (!sb) {
+    mem.providers.delete(`${shopId}:${provider}`);
+    return;
+  }
+  const { error } = await sb
+    .from('shop_providers')
+    .delete()
+    .eq('shop_id', shopId)
+    .eq('provider', provider);
+  if (error) throw error;
+}
+
+export async function setClaimWindowSeconds(shopId, seconds) {
+  if (!sb) {
+    const s = mem.shops.get(shopId);
+    if (s) s.claim_window_seconds = seconds;
+    return;
+  }
+  const { error } = await sb
+    .from('shops')
+    .update({ claim_window_seconds: seconds })
+    .eq('shop_id', shopId);
+  if (error) throw error;
 }
