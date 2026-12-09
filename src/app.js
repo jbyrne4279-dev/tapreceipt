@@ -9,6 +9,7 @@ import {
   getReceipt,
   getShopName,
   getBrandingCached,
+  getLogo,
   markRefunded,
   getClaimWindowSeconds,
   noteClaimBlock,
@@ -44,6 +45,28 @@ export function createApp() {
   );
 
   app.get('/health', (_req, res) => res.json({ ok: true }));
+
+  // Public: shop logos appear on customer receipts. Raster only (see branding.js),
+  // so nothing served here can execute in our origin.
+  app.get('/logo/:shopId', async (req, res, next) => {
+    try {
+      if (!ID_RE.test(req.params.shopId)) return res.status(404).end();
+      const logo = await getLogo(req.params.shopId);
+      if (!logo) return res.status(404).end();
+
+      if (req.headers['if-none-match'] === logo.etag) return res.status(304).end();
+      res
+        .set({
+          'Content-Type': logo.contentType,
+          'Cache-Control': 'public, max-age=86400',
+          ETag: logo.etag,
+          'X-Content-Type-Options': 'nosniff',
+        })
+        .send(logo.buffer);
+    } catch (e) {
+      next(e);
+    }
+  });
 
   app.use('/admin', adminRouter());
   app.use('/', signupRouter());
@@ -172,15 +195,20 @@ export function createApp() {
       if (!UUID_RE.test(req.params.id)) {
         return res.status(404).send(messagePage('Not found', 'Receipt not found.'));
       }
-      const { receipt, expired } = await getReceipt(req.params.id);
+      let { receipt, expired } = await getReceipt(req.params.id);
       if (!receipt) return res.status(404).send(messagePage('Not found', 'Receipt not found.'));
       if (expired) {
         return res.status(410).send(messagePage('Receipt expired', 'Receipts are kept for 30 days.'));
       }
-      const [shopName, branding] = await Promise.all([
+      const [shopName, stored, logo] = await Promise.all([
         getShopName(receipt.shopId),
         getBrandingCached(receipt.shopId),
+        getLogo(receipt.shopId),
       ]);
+      // An uploaded logo wins over a typed URL, and is served from our origin.
+      const branding = logo
+        ? { ...stored, logoUrl: `/logo/${receipt.shopId}?v=${logo.etag}` }
+        : stored;
       res
         .set('Cache-Control', 'private, max-age=300')
         .send(receiptPage(receipt, shopName, branding));

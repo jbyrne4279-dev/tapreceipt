@@ -86,6 +86,37 @@ Shops sign in at `/admin/<shopId>` and manage everything themselves:
   returns policy and thank-you message, with a live preview of a sample sale.
 - **Settings** — the receipt collection window.
 
+### Receipt codes
+
+Every receipt carries a short code such as `K7F2-9QX4`, printed on the receipt and searchable in
+the admin panel, so a customer can read one out over a counter. The alphabet omits 0/O/1/I/L/U
+because these get misread aloud.
+
+**The code is a reference, not a key.** Viewing a receipt still requires its UUID. Eight
+characters would be brute-forceable, so the code must never become the thing that grants access.
+
+The database generates codes by default, which means two unique constraints can raise 23505 on
+insert: the `(provider, provider_txn_id)` dedupe and the code. Treating a code collision as a
+duplicate payment would silently drop a real receipt, so the insert checks which one it was
+rather than inferring it from the error.
+
+### Save and share
+
+The receipt has Share and Save-as-image buttons. Share uses the Web Share API where it exists and
+falls back to copying the link. Save draws the receipt on a canvas — no third-party library, and
+deterministic output — then downloads it and also shows it inline, because a web page cannot write
+to the photo library itself: on Android the download reaches the gallery, on iOS it goes to Files,
+and a long-press "Add to Photos" on the inline image is the only route Safari offers. The canvas
+only draws logos served from our own origin, since a cross-origin image would taint it and break
+the export.
+
+### Logo uploads
+
+Drag-and-drop or file picker, read in the browser and posted as base64. The server identifies the
+image from its magic bytes, never the declared type or filename. **SVG is refused**: it can carry
+script and is served from our own origin, so a malicious one would execute in the receipt page's
+context. Raster formats cannot. Stored logos are served from `/logo/<shopId>` with an ETag.
+
 ### Branding is untrusted input
 
 Everything on the Receipt design page is typed by a shop and rendered on a page customers open,

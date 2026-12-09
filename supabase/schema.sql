@@ -58,12 +58,41 @@ create table if not exists claim_blocks (
   primary key (shop_id, till_id, day)
 );
 
+-- Logos live apart from `shops`, which is read on every receipt view.
+create table if not exists shop_logos (
+  shop_id      text primary key references shops(shop_id) on delete cascade,
+  content_type text not null,
+  logo_base64  text not null,
+  etag         text not null,
+  updated_at   timestamptz not null default now()
+);
+
+-- Alphabet omits 0/O/1/I/L/U: codes get read aloud and typed into a search box.
+create or replace function gen_receipt_code()
+returns text
+language plpgsql
+set search_path = public
+as $$
+declare
+  alphabet text := '23456789ABCDEFGHJKMNPQRSTVWXYZ';
+  out text := '';
+  i int;
+begin
+  for i in 1..8 loop
+    out := out || substr(alphabet, 1 + floor(random() * length(alphabet))::int, 1);
+    if i = 4 then out := out || '-'; end if;
+  end loop;
+  return out;
+end;
+$$;
+
 create table if not exists receipts (
   id              uuid primary key default gen_random_uuid(),
   shop_id         text not null references shops(shop_id),
   till_id         text not null,
   provider        text not null,
   provider_txn_id text not null,
+  code            text not null default gen_receipt_code(),
   amount_pence    integer not null check (amount_pence >= 0),
   currency        text not null default 'GBP',
   items           jsonb not null default '[]'::jsonb,
@@ -74,6 +103,8 @@ create table if not exists receipts (
   expires_at      timestamptz not null default (now() + interval '30 days'),
   unique (provider, provider_txn_id)
 );
+
+create unique index if not exists receipts_code_key on receipts (code);
 
 create index if not exists receipts_till_idx
   on receipts (shop_id, till_id, created_at desc);
@@ -86,6 +117,7 @@ alter table shops            enable row level security;
 alter table shop_providers   enable row level security;
 alter table till_mappings    enable row level security;
 alter table unmapped_devices enable row level security;
+alter table shop_logos       enable row level security;
 alter table claim_blocks     enable row level security;
 alter table receipts         enable row level security;
 
@@ -133,6 +165,7 @@ grant select, insert, update, delete on public.shops            to service_role;
 grant select, insert, update, delete on public.shop_providers   to service_role;
 grant select, insert, update, delete on public.till_mappings    to service_role;
 grant select, insert, update, delete on public.unmapped_devices to service_role;
+grant select, insert, update, delete on public.shop_logos       to service_role;
 grant select, insert, update, delete on public.claim_blocks     to service_role;
 grant select, insert, update, delete on public.receipts         to service_role;
 
@@ -149,3 +182,6 @@ $$;
 
 revoke execute on function note_claim_block(text, text) from public, anon, authenticated;
 grant execute on function note_claim_block(text, text) to service_role;
+
+revoke execute on function gen_receipt_code() from public, anon, authenticated;
+grant execute on function gen_receipt_code() to service_role;

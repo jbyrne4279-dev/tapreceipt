@@ -96,3 +96,58 @@ export function vatFromGross(grossPence, ratePercent) {
   const r = ratePercent / 100;
   return Math.round(grossPence - grossPence / (1 + r));
 }
+
+/* ------------------------------------------------------ logo uploads --- */
+
+export const MAX_LOGO_BYTES = 256 * 1024;
+
+/**
+ * Identifies an image from its actual bytes, never from the declared MIME type
+ * or the filename — both are attacker-controlled on an upload.
+ *
+ * SVG is deliberately not supported. An SVG can carry script, and this file is
+ * served from our own origin, so a malicious one would run in the context of
+ * the receipt page. Raster formats cannot do that.
+ */
+export function detectImageType(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
+  if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    return 'image/png';
+  }
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.subarray(0, 4).toString('ascii') === 'GIF8') return 'image/gif';
+  if (
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+/**
+ * Takes the base64 payload the browser produced from a dropped file and returns
+ * what we are willing to store, or throws with a message the shop can act on.
+ */
+export function parseLogoUpload(dataUrlOrBase64) {
+  const raw = String(dataUrlOrBase64 ?? '').trim();
+  if (!raw) return null;
+
+  const base64 = raw.startsWith('data:') ? (raw.split(',')[1] ?? '') : raw;
+  let buf;
+  try {
+    buf = Buffer.from(base64, 'base64');
+  } catch {
+    throw new InvalidBranding('That logo could not be read.');
+  }
+  if (buf.length === 0) throw new InvalidBranding('That logo file was empty.');
+  if (buf.length > MAX_LOGO_BYTES) {
+    throw new InvalidBranding(`Logo must be under ${Math.round(MAX_LOGO_BYTES / 1024)} KB.`);
+  }
+
+  const contentType = detectImageType(buf);
+  if (!contentType) {
+    throw new InvalidBranding('Logo must be a PNG, JPEG, GIF or WebP image. SVG is not accepted.');
+  }
+  return { contentType, base64: buf.toString('base64'), bytes: buf.length };
+}

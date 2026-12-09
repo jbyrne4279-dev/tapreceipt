@@ -1,5 +1,182 @@
 import { vatFromGross } from './branding.js';
 
+/**
+ * Share and save-as-image, drawn on a canvas rather than screenshotting the DOM,
+ * so there is no third-party library and the output is deterministic.
+ *
+ * Platform reality, which the copy reflects rather than hides: a web page cannot
+ * write to the photo library itself. On Android a download lands in the gallery;
+ * on iOS it lands in Files, so the image is also shown inline for a long-press
+ * "Add to Photos", which is the only route Safari gives.
+ */
+const RECEIPT_SCRIPT = `
+(function () {
+  var d = JSON.parse(document.getElementById('receiptData').textContent);
+  var toastEl = document.getElementById('toast');
+  var t;
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('on');
+    clearTimeout(t);
+    t = setTimeout(function () { toastEl.classList.remove('on'); }, 2600);
+  }
+
+  function money(p) {
+    try {
+      return new Intl.NumberFormat('en-GB', { style: 'currency', currency: d.currency || 'GBP' }).format(p / 100);
+    } catch (e) { return (p / 100).toFixed(2); }
+  }
+
+  function loadLogo() {
+    return new Promise(function (resolve) {
+      if (!d.logoUrl) return resolve(null);
+      var img = new Image();
+      img.onload = function () { resolve(img); };
+      img.onerror = function () { resolve(null); };
+      img.src = d.logoUrl;   // same-origin only, so the canvas is never tainted
+    });
+  }
+
+  function draw(logo) {
+    var S = 2, W = 420;
+    var pad = 24, headH = logo ? 128 : 96;
+    var rowH = 30;
+    var bodyH = pad + d.items.length * rowH + 52 + (d.vat ? 26 : 0);
+    var footH = d.code ? 64 : 40;
+    var H = headH + bodyH + footH + (d.footer ? 24 : 0);
+
+    var c = document.createElement('canvas');
+    c.width = W * S; c.height = H * S;
+    var x = c.getContext('2d');
+    x.scale(S, S);
+    x.textBaseline = 'alphabetic';
+
+    x.fillStyle = '#ffffff'; x.fillRect(0, 0, W, H);
+    x.fillStyle = d.accent || '#1a6fa8'; x.fillRect(0, 0, W, headH);
+
+    var y = 38;
+    if (logo) {
+      var lw = Math.min(140, logo.width), scale = lw / logo.width;
+      var lh = Math.min(44, logo.height * scale);
+      x.drawImage(logo, pad, 22, logo.width * (lh / logo.height), lh);
+      y = 22 + lh + 32;
+    }
+    x.fillStyle = '#ffffff';
+    x.font = '700 19px system-ui, -apple-system, Segoe UI, sans-serif';
+    x.fillText(d.shop, pad, y);
+    x.font = '13px system-ui, -apple-system, Segoe UI, sans-serif';
+    x.globalAlpha = 0.85;
+    x.fillText(d.when, pad, y + 20);
+    x.globalAlpha = 1;
+
+    var ry = headH + pad + 6;
+    x.font = '14px system-ui, -apple-system, Segoe UI, sans-serif';
+    d.items.forEach(function (i) {
+      x.fillStyle = '#0a1f3c';
+      var label = (i.qty > 1 ? i.qty + ' \\u00d7 ' : '') + i.name;
+      if (label.length > 30) label = label.slice(0, 29) + '\\u2026';
+      x.fillText(label, pad, ry);
+      x.textAlign = 'right';
+      x.fillText(money(i.unitPence * i.qty), W - pad, ry);
+      x.textAlign = 'left';
+      x.strokeStyle = '#eef3f7'; x.lineWidth = 1;
+      x.beginPath(); x.moveTo(pad, ry + 9); x.lineTo(W - pad, ry + 9); x.stroke();
+      ry += rowH;
+    });
+    if (!d.items.length) {
+      x.fillStyle = '#6b8296';
+      x.fillText('Total only \\u2014 no itemised lines', pad, ry);
+      ry += rowH;
+    }
+
+    ry += 14;
+    x.fillStyle = '#0a1f3c';
+    x.font = '700 19px system-ui, -apple-system, Segoe UI, sans-serif';
+    x.fillText('Total', pad, ry);
+    x.textAlign = 'right'; x.fillText(money(d.total), W - pad, ry); x.textAlign = 'left';
+
+    if (d.vat) {
+      ry += 22;
+      x.fillStyle = '#6b8296';
+      x.font = '12px system-ui, -apple-system, Segoe UI, sans-serif';
+      x.fillText('Includes VAT at ' + d.vat.rate + '%', pad, ry);
+      x.textAlign = 'right'; x.fillText(money(d.vat.amount), W - pad, ry); x.textAlign = 'left';
+    }
+
+    ry += 34;
+    if (d.code) {
+      x.fillStyle = '#6b8296';
+      x.font = '12px system-ui, -apple-system, Segoe UI, sans-serif';
+      x.fillText('Receipt no.', pad, ry);
+      x.fillStyle = '#0a1f3c';
+      x.font = '700 13px ui-monospace, Menlo, monospace';
+      x.fillText(d.code, pad + 72, ry);
+      ry += 22;
+    }
+    if (d.footer) {
+      x.fillStyle = '#6b8296';
+      x.font = '12px system-ui, -apple-system, Segoe UI, sans-serif';
+      x.fillText(d.footer.slice(0, 48), pad, ry);
+    }
+    return c;
+  }
+
+  function fileName() {
+    return 'receipt-' + (d.code ? d.code.replace('-', '') : 'tapreceipt') + '.png';
+  }
+
+  document.getElementById('saveBtn').addEventListener('click', function () {
+    loadLogo().then(function (logo) {
+      var canvas;
+      try { canvas = draw(logo); } catch (e) { return toast('Could not create the image.'); }
+      canvas.toBlob(function (blob) {
+        if (!blob) return toast('Could not create the image.');
+        var url = URL.createObjectURL(blob);
+
+        var a = document.createElement('a');
+        a.href = url; a.download = fileName();
+        document.body.appendChild(a); a.click(); a.remove();
+
+        // iOS puts that download in Files, not Photos, and gives no API to
+        // change it — so offer the one route that does work there.
+        var box = document.getElementById('saved');
+        box.hidden = false;
+        box.innerHTML = '';
+        var img = new Image();
+        img.src = url; img.alt = 'Your receipt';
+        var p = document.createElement('p');
+        p.textContent = 'Saved. On iPhone, press and hold the image above and choose Add to Photos.';
+        box.appendChild(img); box.appendChild(p);
+        box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        toast('Image created.');
+      }, 'image/png');
+    });
+  });
+
+  document.getElementById('shareBtn').addEventListener('click', function () {
+    var payload = { title: d.shop + ' receipt', text: d.shop + ' \\u2014 ' + money(d.total), url: location.href };
+    if (navigator.share) {
+      navigator.share(payload).catch(function (err) {
+        if (err && err.name === 'AbortError') return;   // the user closed the sheet
+        copyLink();
+      });
+    } else {
+      copyLink();
+    }
+  });
+
+  function copyLink() {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(location.href)
+        .then(function () { toast('Link copied.'); })
+        .catch(function () { toast('Copy the link from your address bar.'); });
+    } else {
+      toast('Copy the link from your address bar.');
+    }
+  }
+})();
+`;
+
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -33,6 +210,19 @@ const page = (title, body, accent = '#1a6fa8') => `<!doctype html>
   .promo a{color:${accent};font-weight:600}
   .vat td{border:0;padding:3px 0;font-size:13px;color:#6b8296}
   .policy{padding:0 24px 8px;font-size:12px;color:#6b8296;line-height:1.5}
+  .code{padding:0 24px 4px;font-size:12px;color:#6b8296}
+  .code b{font-family:ui-monospace,Menlo,monospace;letter-spacing:1px;color:#0a1f3c;font-size:13px}
+  .acts{display:flex;gap:10px;padding:4px 24px 22px}
+  .acts button{flex:1;font:inherit;font-size:14px;font-weight:600;padding:11px 10px;border:0;
+               border-radius:10px;background:${accent};color:#fff;cursor:pointer}
+  .acts button.alt{background:#eef3f7;color:#3d5a73}
+  .acts button:active{opacity:.85}
+  .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:26px;background:#0a1f3c;color:#fff;
+         padding:10px 18px;border-radius:999px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
+  .toast.on{opacity:1}
+  .saved{padding:0 24px 22px}
+  .saved img{width:100%;border:1px solid #e3eef7;border-radius:10px}
+  .saved p{font-size:12px;color:#6b8296;margin:8px 0 0}
 </style></head><body><div class="card">${body}</div></body></html>`;
 
 export function receiptPage(r, shopName, branding = {}) {
@@ -84,6 +274,24 @@ export function receiptPage(r, shopName, branding = {}) {
 
   const thanks = branding.footerText ? `${esc(branding.footerText)}<br>` : '';
 
+  const codeLine = r.code ? `<div class="code">Receipt no. <b>${esc(r.code)}</b></div>` : '';
+
+  // Data the canvas renderer needs, as JSON rather than interpolated into script.
+  const payload = JSON.stringify({
+    shop: shopName ?? r.shopId,
+    when,
+    code: r.code ?? null,
+    accent,
+    currency: r.currency,
+    items: r.items,
+    total: r.amountPence,
+    vat: vat ? { amount: vat, rate: branding.vatRate } : null,
+    footer: branding.footerText ?? null,
+    logoUrl: typeof branding.logoUrl === 'string' && branding.logoUrl.startsWith('/logo/')
+      ? branding.logoUrl
+      : null,
+  });
+
   return page('Your receipt', `
     <div class="head">${logo}<h1>${esc(shopName ?? r.shopId)}</h1><p>${esc(when)}</p>${headerMeta}</div>
     ${banner}
@@ -92,7 +300,16 @@ export function receiptPage(r, shopName, branding = {}) {
       <tr class="total"><td>Total</td><td class="r">${money(r.amountPence, r.currency)}</td></tr>
       ${vatRows}</table></div>
     ${policy}
-    <div class="foot">${thanks}Bookmark this page to keep your receipt. Available until ${esc(until)}.</div>`,
+    ${codeLine}
+    <div class="foot">${thanks}Bookmark this page to keep your receipt. Available until ${esc(until)}.</div>
+    <div class="acts">
+      <button type="button" id="saveBtn">Save as image</button>
+      <button type="button" id="shareBtn" class="alt">Share</button>
+    </div>
+    <div class="saved" id="saved" hidden></div>
+    <div class="toast" id="toast"></div>
+    <script type="application/json" id="receiptData">${payload.replace(/</g, '\\u003c')}</script>
+    <script>${RECEIPT_SCRIPT}</script>`,
     accent);
 }
 

@@ -3,6 +3,19 @@ import { randomUUID } from 'node:crypto';
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
+// Alphabet omits 0/O/1/I/L/U: codes get read aloud and typed into a search box,
+// so look-alikes cost more than the extra entropy would gain.
+const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+export function generateReceiptCode(random = Math.random) {
+  let out = '';
+  for (let i = 0; i < 8; i++) {
+    out += CODE_ALPHABET[Math.floor(random() * CODE_ALPHABET.length)];
+    if (i === 3) out += '-';
+  }
+  return out;
+}
+
 const sb =
   process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_KEY
     ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY, {
@@ -20,10 +33,13 @@ const mem = {
   shops: new Map(),
   unmapped: new Map(),
   blocks: new Map(),
+  logos: new Map(),
 };
 
 export function resetMemory() {
   brandingCache.clear();
+  logoCache.clear();
+  mem.logos = new Map();
   mem.receipts = [];
   mem.providers = new Map();
   mem.tills = new Map();
@@ -61,6 +77,7 @@ const toApi = (r) =>
     amountPence: r.amount_pence,
     currency: r.currency,
     items: r.items ?? [],
+    code: r.code ?? null,
     createdAt: r.created_at,
     expiresAt: r.expires_at,
     claimedAt: r.claimed_at ?? null,
@@ -384,6 +401,7 @@ export async function insertReceipt(r) {
       currency: r.currency,
       items: r.items,
       created_at: new Date(now).toISOString(),
+      code: generateReceiptCode(),
       claimed_at: null,
       refunded_at: null,
       refunded_pence: null,
@@ -393,22 +411,36 @@ export async function insertReceipt(r) {
     return { receipt: toApi(row), duplicate: false };
   }
 
-  const { data, error } = await sb
-    .from('receipts')
-    .insert({
-      shop_id: r.shopId,
-      till_id: r.tillId,
-      provider: r.provider,
-      provider_txn_id: r.providerTxnId,
-      amount_pence: r.amountPence,
-      currency: r.currency,
-      items: r.items,
-    })
-    .select()
-    .single();
-  if (error?.code === '23505') return { receipt: null, duplicate: true };
-  if (error) throw error;
-  return { receipt: toApi(data), duplicate: false };
+  const row = {
+    shop_id: r.shopId,
+    till_id: r.tillId,
+    provider: r.provider,
+    provider_txn_id: r.providerTxnId,
+    amount_pence: r.amountPence,
+    currency: r.currency,
+    items: r.items,
+  };
+
+  // Two unique constraints can raise 23505 here: the (provider, provider_txn_id)
+  // dedupe we want, and the receipt code, which the database generates. Treating
+  // a code collision as a duplicate payment would silently drop a real receipt,
+  // so check which one it actually was rather than guessing from the error.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data, error } = await sb.from('receipts').insert(row).select().single();
+    if (!error) return { receipt: toApi(data), duplicate: false };
+    if (error.code !== '23505') throw error;
+
+    const { data: existing, error: lookupError } = await sb
+      .from('receipts')
+      .select('id')
+      .eq('provider', r.provider)
+      .eq('provider_txn_id', r.providerTxnId)
+      .maybeSingle();
+    if (lookupError) throw lookupError;
+    if (existing) return { receipt: null, duplicate: true };
+    // No such transaction, so it was a code collision: let the default try again.
+  }
+  throw new Error('could not allocate a unique receipt code');
 }
 
 /** Hands the newest unclaimed receipt at a till to one tapper, or null. */
@@ -578,4 +610,79 @@ export async function getBrandingCached(shopId) {
   const branding = await getBranding(shopId).catch(() => ({}));
   brandingCache.set(shopId, { branding, at: Date.now() });
   return branding;
+}
+
+/* ------------------------------------------------------------- logos --- */
+
+export async function setLogo(shopId, { contentType, base64, etag }) {
+  if (!sb) {
+    mem.logos.set(shopId, { content_type: contentType, logo_base64: base64, etag });
+    logoCache.delete(shopId);
+    return;
+  }
+  const { error } = await sb
+    .from('shop_logos')
+    .upsert({ shop_id: shopId, content_type: contentType, logo_base64: base64, etag });
+  if (error) throw error;
+  logoCache.delete(shopId);
+}
+
+export async function deleteLogo(shopId) {
+  if (!sb) {
+    mem.logos.delete(shopId);
+    logoCache.delete(shopId);
+    return;
+  }
+  const { error } = await sb.from('shop_logos').delete().eq('shop_id', shopId);
+  if (error) throw error;
+  logoCache.delete(shopId);
+}
+
+const logoCache = new Map();
+
+/** Returns { contentType, buffer, etag } or null. Cached: receipts are read often. */
+export async function getLogo(shopId) {
+  const hit = logoCache.get(shopId);
+  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.logo;
+
+  let row;
+  if (!sb) {
+    row = mem.logos.get(shopId);
+  } else {
+    const { data, error } = await sb
+      .from('shop_logos')
+      .select('content_type, logo_base64, etag')
+      .eq('shop_id', shopId)
+      .maybeSingle();
+    if (error) throw error;
+    row = data;
+  }
+  const logo = row
+    ? {
+        contentType: row.content_type,
+        buffer: Buffer.from(row.logo_base64, 'base64'),
+        etag: row.etag,
+      }
+    : null;
+  logoCache.set(shopId, { logo, at: Date.now() });
+  return logo;
+}
+
+/** Finds receipts by reference code within one shop. Prefix match, case-insensitive. */
+export async function findReceiptsByCode(shopId, query) {
+  const q = String(query ?? '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!q) return [];
+  if (!sb) {
+    return mem.receipts
+      .filter((r) => r.shop_id === shopId && (r.code ?? '').replace('-', '').startsWith(q.replace('-', '')))
+      .map(toApi);
+  }
+  const { data, error } = await sb
+    .from('receipts')
+    .select('*')
+    .eq('shop_id', shopId)
+    .ilike('code', `${q}%`)
+    .limit(50);
+  if (error) throw error;
+  return data.map(toApi);
 }

@@ -10,6 +10,10 @@ import {
   getReceipt,
   getBranding,
   setBranding,
+  findReceiptsByCode,
+  setLogo,
+  deleteLogo,
+  getLogo,
   addTillMapping,
   listTillMappings,
   removeTillMapping,
@@ -29,7 +33,8 @@ import {
   brandingPage,
 } from './views-manage.js';
 import { receiptPage } from './views.js';
-import { parseBranding, InvalidBranding } from './branding.js';
+import { parseBranding, parseLogoUpload, InvalidBranding } from './branding.js';
+import { createHash } from 'node:crypto';
 import {
   hashToken,
   constantTimeEqual,
@@ -44,7 +49,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export function adminRouter() {
   const r = express.Router();
-  r.use(express.urlencoded({ extended: false, limit: '16kb' }));
+  // A dropped logo arrives base64-encoded in the form body; 256KB of image is
+  // ~350KB encoded, so the limit has to clear that with room for the text fields.
+  r.use(express.urlencoded({ extended: false, limit: '600kb' }));
 
   const baseUrl = () => (process.env.PUBLIC_BASE_URL ?? '').replace(/\/$/, '');
 
@@ -146,11 +153,18 @@ export function adminRouter() {
 
   const renderBranding = async (req, res, { branding, notice, error, status = 200 }) => {
     const shop = await getShop(req.shopId);
+    const logo = await getLogo(req.shopId);
+    // The preview must show the stored logo, not the typed URL, since that is
+    // what customers will actually get.
+    const shown = logo
+      ? { ...branding, logoUrl: `/logo/${req.shopId}?v=${logo.etag}` }
+      : branding;
     res.status(status).set('Cache-Control', 'no-store').send(
       brandingPage({
         shop,
         branding,
-        previewHtml: receiptPage(SAMPLE, shop.name, branding),
+        hasLogo: Boolean(logo),
+        previewHtml: receiptPage(SAMPLE, shop.name, shown),
         notice,
         error,
       }),
@@ -180,6 +194,28 @@ export function adminRouter() {
         }
         throw e;
       }
+      // Upload and removal are handled after validation so a bad text field
+      // doesn't leave a half-applied logo change behind.
+      try {
+        if (req.body?.removeLogo) {
+          await deleteLogo(req.shopId);
+        } else if (req.body?.logoData) {
+          const up = parseLogoUpload(req.body.logoData);
+          if (up) {
+            await setLogo(req.shopId, {
+              contentType: up.contentType,
+              base64: up.base64,
+              etag: `"${createHash('sha256').update(up.base64).digest('hex').slice(0, 16)}"`,
+            });
+          }
+        }
+      } catch (e) {
+        if (e instanceof InvalidBranding) {
+          return renderBranding(req, res, { branding: req.body, error: e.message, status: 400 });
+        }
+        throw e;
+      }
+
       await setBranding(req.shopId, branding);
       res.redirect(302, `/admin/${encodeURIComponent(req.shopId)}/branding?ok=1`);
     } catch (e) {
@@ -192,8 +228,11 @@ export function adminRouter() {
   r.get('/:shopId/receipts', requireShopSession, async (req, res, next) => {
     try {
       const shop = await getShop(req.shopId);
-      const receipts = await listRecentReceipts(req.shopId, 100);
-      res.set('Cache-Control', 'no-store').send(receiptsListPage({ shop, receipts }));
+      const query = typeof req.query.q === 'string' ? req.query.q.slice(0, 20) : '';
+      const receipts = query
+        ? await findReceiptsByCode(req.shopId, query)
+        : await listRecentReceipts(req.shopId, 100);
+      res.set('Cache-Control', 'no-store').send(receiptsListPage({ shop, receipts, query }));
     } catch (e) {
       next(e);
     }

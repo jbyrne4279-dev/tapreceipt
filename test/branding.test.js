@@ -186,3 +186,162 @@ test('the preview renders a sample sale', async () => {
   assert.match(html, /Flat white/);
   assert.match(html, /Preview/);
 });
+
+/* ----------------------------------------------------- logo uploads --- */
+
+const { detectImageType, parseLogoUpload, MAX_LOGO_BYTES } = await import('../src/branding.js');
+
+const PNG = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.alloc(32, 1),
+]);
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(32, 1)]);
+const WEBP = Buffer.concat([
+  Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBP'), Buffer.alloc(16),
+]);
+const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+
+test('image type comes from the bytes, not the declared type', () => {
+  assert.equal(detectImageType(PNG), 'image/png');
+  assert.equal(detectImageType(JPEG), 'image/jpeg');
+  assert.equal(detectImageType(WEBP), 'image/webp');
+});
+
+test('SVG is refused — it can carry script and we serve from our own origin', () => {
+  assert.equal(detectImageType(SVG), null);
+  assert.throws(
+    () => parseLogoUpload(`data:image/png;base64,${SVG.toString('base64')}`),
+    /PNG, JPEG, GIF or WebP/,
+  );
+});
+
+test('a file renamed to .png is still judged by its bytes', () => {
+  // Browser says image/png; the bytes say otherwise.
+  assert.throws(() => parseLogoUpload(`data:image/png;base64,${SVG.toString('base64')}`), InvalidBranding);
+});
+
+test('an oversized logo is refused', () => {
+  const big = Buffer.concat([PNG, Buffer.alloc(MAX_LOGO_BYTES + 1)]);
+  assert.throws(() => parseLogoUpload(big.toString('base64')), /under 256 KB/);
+});
+
+test('an empty upload field is simply ignored', () => {
+  assert.equal(parseLogoUpload(''), null);
+  assert.equal(parseLogoUpload(undefined), null);
+});
+
+test('a dropped logo is stored and served from our own origin', async () => {
+  const res = await save({ logoData: `data:image/png;base64,${PNG.toString('base64')}` });
+  assert.equal(res.status, 302);
+
+  const html = await customerReceipt();
+  assert.match(html, /src="\/logo\/s1\?v=/); // our origin, not a third-party URL
+
+  const img = await fetch(`${base}/logo/s1`);
+  assert.equal(img.status, 200);
+  assert.equal(img.headers.get('content-type'), 'image/png');
+  assert.equal(img.headers.get('x-content-type-options'), 'nosniff');
+  assert.ok(img.headers.get('etag'));
+});
+
+test('an uploaded logo overrides a typed URL', async () => {
+  await save({
+    logoUrl: 'https://elsewhere.test/logo.png',
+    logoData: `data:image/png;base64,${PNG.toString('base64')}`,
+  });
+  const html = await customerReceipt();
+  assert.match(html, /src="\/logo\/s1/);
+  assert.ok(!html.includes('elsewhere.test'));
+});
+
+test('a logo can be removed', async () => {
+  await save({ logoData: `data:image/png;base64,${PNG.toString('base64')}` });
+  assert.equal((await fetch(`${base}/logo/s1`)).status, 200);
+
+  await save({ removeLogo: '1' });
+  assert.equal((await fetch(`${base}/logo/s1`)).status, 404);
+});
+
+test('a matching ETag gets a 304 rather than the bytes again', async () => {
+  await save({ logoData: `data:image/png;base64,${PNG.toString('base64')}` });
+  const first = await fetch(`${base}/logo/s1`);
+  const etag = first.headers.get('etag');
+  const second = await fetch(`${base}/logo/s1`, { headers: { 'if-none-match': etag } });
+  assert.equal(second.status, 304);
+});
+
+test('a bad text field does not leave a half-applied logo', async () => {
+  const res = await save({
+    accentColour: 'nonsense',
+    logoData: `data:image/png;base64,${PNG.toString('base64')}`,
+  });
+  assert.equal(res.status, 400);
+  assert.equal((await fetch(`${base}/logo/s1`)).status, 404);
+});
+
+test('one shop cannot fetch a logo for a shop that has none', async () => {
+  assert.equal((await fetch(`${base}/logo/s2`)).status, 404);
+});
+
+/* ------------------------------------------------- receipt codes --- */
+
+const { generateReceiptCode, findReceiptsByCode, insertReceipt } = await import('../src/db.js');
+
+test('codes avoid characters people misread aloud', () => {
+  for (let i = 0; i < 300; i++) {
+    const c = generateReceiptCode();
+    assert.match(c, /^[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}$/);
+    assert.ok(!/[01OILU]/.test(c), `${c} contains an ambiguous character`);
+  }
+});
+
+test('codes are not obviously repeating', () => {
+  const seen = new Set();
+  for (let i = 0; i < 500; i++) seen.add(generateReceiptCode());
+  assert.ok(seen.size > 495, `only ${seen.size} distinct codes in 500`);
+});
+
+test('every new receipt gets a code', async () => {
+  const { receipt } = await insertReceipt({
+    shopId: 's1', tillId: 'till1', provider: 'generic', providerTxnId: 'code-1',
+    amountPence: 500, currency: 'GBP', items: [],
+  });
+  assert.match(receipt.code, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+});
+
+test('the code appears on the customer receipt', async () => {
+  const html = await customerReceipt();
+  assert.match(html, /Receipt no\./);
+});
+
+test('an admin can find a receipt by its code', async () => {
+  const { receipt } = await insertReceipt({
+    shopId: 's1', tillId: 'till1', provider: 'generic', providerTxnId: 'code-2',
+    amountPence: 999, currency: 'GBP', items: [],
+  });
+  const found = await findReceiptsByCode('s1', receipt.code);
+  assert.equal(found.length, 1);
+  assert.equal(found[0].id, receipt.id);
+});
+
+test('code search is case- and spacing-forgiving', async () => {
+  const { receipt } = await insertReceipt({
+    shopId: 's1', tillId: 'till1', provider: 'generic', providerTxnId: 'code-3',
+    amountPence: 100, currency: 'GBP', items: [],
+  });
+  assert.equal((await findReceiptsByCode('s1', receipt.code.toLowerCase())).length, 1);
+  assert.equal((await findReceiptsByCode('s1', ` ${receipt.code} `)).length, 1);
+});
+
+test('code search cannot reach another shop’s receipts', async () => {
+  const { receipt } = await insertReceipt({
+    shopId: 's1', tillId: 'till1', provider: 'generic', providerTxnId: 'code-4',
+    amountPence: 100, currency: 'GBP', items: [],
+  });
+  assert.deepEqual(await findReceiptsByCode('s2', receipt.code), []);
+});
+
+test('an empty search returns nothing rather than everything', async () => {
+  assert.deepEqual(await findReceiptsByCode('s1', ''), []);
+  assert.deepEqual(await findReceiptsByCode('s1', '   '), []);
+});

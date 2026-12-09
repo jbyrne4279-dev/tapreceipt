@@ -268,12 +268,13 @@ function statusCell(r) {
     : '<span class="muted">Not collected</span>';
 }
 
-export function receiptsListPage({ shop, receipts }) {
+export function receiptsListPage({ shop, receipts, query }) {
   const rows = receipts.length
     ? receipts
         .map(
           (r) => `<tr>
-            <td><a href="/admin/${encodeURIComponent(shop.shopId)}/receipts/${esc(r.id)}">${esc(when(r.createdAt))}</a></td>
+            <td><a href="/admin/${encodeURIComponent(shop.shopId)}/receipts/${esc(r.id)}"><code>${esc(r.code ?? '—')}</code></a></td>
+            <td>${esc(when(r.createdAt))}</td>
             <td>${esc(r.tillId)}</td>
             <td>${esc(r.provider)}</td>
             <td>${money2(r.amountPence, r.currency)}</td>
@@ -281,15 +282,21 @@ export function receiptsListPage({ shop, receipts }) {
           </tr>`,
         )
         .join('')
-    : `<tr><td colspan="5" class="muted">No receipts yet.</td></tr>`;
+    : `<tr><td colspan="6" class="muted">${query ? 'No receipt with that code.' : 'No receipts yet.'}</td></tr>`;
 
   return page(
     shop.name,
     shop.shopId,
     'receipts',
     `<div class="card"><h2>Receipts</h2>
-       <p class="hint">The last 100. Open one to see exactly what the customer sees.</p>
-       <table><thead><tr><th>When</th><th>Till</th><th>Provider</th><th>Amount</th><th>Status</th></tr></thead>
+       <p class="hint">Every receipt carries a code the customer can read out. Search for it here.</p>
+       <form method="get" class="row" style="margin-bottom:16px">
+         <input name="q" value="${esc(query ?? '')}" placeholder="Receipt code, e.g. K7F2-9QX4"
+                style="width:240px;font-family:ui-monospace,Menlo,monospace" autocomplete="off">
+         <button type="submit">Search</button>
+         ${query ? `<a href="/admin/${encodeURIComponent(shop.shopId)}/receipts" class="muted">Clear</a>` : ''}
+       </form>
+       <table><thead><tr><th>Code</th><th>When</th><th>Till</th><th>Provider</th><th>Amount</th><th>Status</th></tr></thead>
        <tbody>${rows}</tbody></table>
      </div>`,
   );
@@ -319,7 +326,8 @@ export function receiptDetailPage({ shop, receipt, baseUrl }) {
     `<div class="card">
        <h2>Receipt</h2>
        <table><tbody>
-         <tr><td class="muted" style="width:170px">Issued</td><td>${esc(when(r.createdAt))}</td></tr>
+         <tr><td class="muted" style="width:170px">Receipt no.</td><td><code>${esc(r.code ?? '—')}</code></td></tr>
+         <tr><td class="muted">Issued</td><td>${esc(when(r.createdAt))}</td></tr>
          <tr><td class="muted">Till</td><td>${esc(r.tillId)}</td></tr>
          <tr><td class="muted">Provider</td><td>${esc(r.provider)}</td></tr>
          <tr><td class="muted">Status</td><td>${statusCell(r)}</td></tr>
@@ -346,7 +354,7 @@ export function receiptDetailPage({ shop, receipt, baseUrl }) {
 
 /* -------------------------------------------------------- branding --- */
 
-export function brandingPage({ shop, branding, previewHtml, notice, error }) {
+export function brandingPage({ shop, branding, previewHtml, notice, error, hasLogo = false }) {
   const v = (k) => esc(branding?.[k] ?? '');
   return page(
     shop.name,
@@ -358,14 +366,43 @@ export function brandingPage({ shop, branding, previewHtml, notice, error }) {
          <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/branding">
            <div class="card"><h2>Header</h2>
              <p class="hint">What sits at the top of every receipt, like the letterhead on a paper one.</p>
-             <label>Logo URL <span class="muted">(https, optional)</span></label>
+             <label>Logo</label>
+             <div id="drop" tabindex="0" role="button"
+                  aria-label="Drag a logo here, or click to choose a file"
+                  style="border:2px dashed #cfdce6;border-radius:12px;padding:18px;text-align:center;
+                         background:#f7fbff;cursor:pointer;margin-bottom:10px">
+               <img id="logoPreview" alt="" style="max-width:150px;max-height:54px;display:${hasLogo || branding?.logoUrl ? 'block' : 'none'};margin:0 auto 10px">
+               <div id="dropText" class="muted" style="font-size:13.5px">
+                 Drag a logo here, or <span style="color:#1a6fa8;text-decoration:underline">choose a file</span><br>
+                 <span style="font-size:12px">PNG, JPEG, GIF or WebP, under 256&nbsp;KB</span>
+               </div>
+               <input type="file" id="logoFile" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+             </div>
+             <input type="hidden" name="logoData" id="logoData">
+             <div class="row" style="margin-bottom:12px">
+               ${
+                 hasLogo
+                   ? `<label class="muted" style="text-transform:none;letter-spacing:0;margin:0">
+                        <input type="checkbox" name="removeLogo" value="1"> Remove uploaded logo</label>`
+                   : ''
+               }
+               <span id="logoNote" class="muted" style="font-size:12.5px"></span>
+             </div>
+             <label>…or link to one <span class="muted">(https)</span></label>
              <input name="logoUrl" value="${v('logoUrl')}" placeholder="https://yourshop.co.uk/logo.png" style="width:100%;margin-bottom:12px">
              <label>Address or strapline</label>
              <input name="headerLine" value="${v('headerLine')}" maxlength="80" placeholder="12 High Street, Leeds LS1 1AA" style="width:100%;margin-bottom:12px">
              <label>Phone</label>
              <input name="phone" value="${v('phone')}" maxlength="40" placeholder="0113 496 0000" style="width:100%;margin-bottom:12px">
              <label>Accent colour</label>
-             <input name="accentColour" value="${esc(branding?.accentColour ?? '#1a6fa8')}" placeholder="#1a6fa8" style="width:140px">
+             <div class="row">
+               <input type="color" id="colourWheel" value="${esc(branding?.accentColour ?? '#1a6fa8')}"
+                      aria-label="Pick accent colour"
+                      style="width:52px;height:40px;padding:2px;cursor:pointer;border-radius:10px">
+               <input name="accentColour" id="colourHex" value="${esc(branding?.accentColour ?? '#1a6fa8')}"
+                      placeholder="#1a6fa8" style="width:130px;font-family:ui-monospace,Menlo,monospace">
+               <span id="swatches" class="row" style="gap:6px"></span>
+             </div>
            </div>
 
            <div class="card"><h2>VAT</h2>
@@ -401,6 +438,74 @@ export function brandingPage({ shop, branding, previewHtml, notice, error }) {
                  sandbox referrerpolicy="no-referrer" title="Receipt preview"></iframe>
        </div>
      </div>
-     <style>@media (max-width:860px){.split{grid-template-columns:1fr !important}}</style>`,
+     <style>@media (max-width:860px){.split{grid-template-columns:1fr !important}}</style>
+     <script>
+     (function () {
+       var MAX = 256 * 1024;
+       var OK = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+       var drop = document.getElementById('drop');
+       var file = document.getElementById('logoFile');
+       var data = document.getElementById('logoData');
+       var prev = document.getElementById('logoPreview');
+       var note = document.getElementById('logoNote');
+
+       function say(msg, bad) {
+         note.textContent = msg || '';
+         note.style.color = bad ? '#b3261e' : '#6b8296';
+       }
+
+       function take(f) {
+         if (!f) return;
+         if (OK.indexOf(f.type) < 0) return say('That file type is not supported. Use PNG, JPEG, GIF or WebP.', true);
+         if (f.size > MAX) return say('That file is ' + Math.round(f.size / 1024) + ' KB. The limit is 256 KB.', true);
+         var r = new FileReader();
+         r.onload = function () {
+           data.value = r.result;          // data: URL; the server re-checks the bytes
+           prev.src = r.result;
+           prev.style.display = 'block';
+           say(f.name + ' ready — save to apply.');
+         };
+         r.onerror = function () { say('That file could not be read.', true); };
+         r.readAsDataURL(f);
+       }
+
+       drop.addEventListener('click', function () { file.click(); });
+       drop.addEventListener('keydown', function (e) {
+         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); file.click(); }
+       });
+       file.addEventListener('change', function () { take(file.files[0]); });
+       ['dragenter', 'dragover'].forEach(function (ev) {
+         drop.addEventListener(ev, function (e) {
+           e.preventDefault(); drop.style.borderColor = '#1a6fa8'; drop.style.background = '#eef7ff';
+         });
+       });
+       ['dragleave', 'drop'].forEach(function (ev) {
+         drop.addEventListener(ev, function (e) {
+           e.preventDefault(); drop.style.borderColor = '#cfdce6'; drop.style.background = '#f7fbff';
+         });
+       });
+       drop.addEventListener('drop', function (e) {
+         if (e.dataTransfer && e.dataTransfer.files) take(e.dataTransfer.files[0]);
+       });
+
+       var wheel = document.getElementById('colourWheel');
+       var hex = document.getElementById('colourHex');
+       wheel.addEventListener('input', function () { hex.value = wheel.value; });
+       hex.addEventListener('input', function () {
+         if (/^#[0-9a-fA-F]{6}$/.test(hex.value.trim())) wheel.value = hex.value.trim();
+       });
+
+       var sw = document.getElementById('swatches');
+       ['#1a6fa8', '#0d4f7c', '#2e7d32', '#b3261e', '#7b1fa2', '#ef6c00', '#00838f', '#37474f']
+         .forEach(function (c) {
+           var b = document.createElement('button');
+           b.type = 'button'; b.title = c;
+           b.style.cssText = 'width:22px;height:22px;border-radius:50%;border:1px solid rgba(0,0,0,.15);' +
+                             'padding:0;cursor:pointer;background:' + c;
+           b.addEventListener('click', function () { wheel.value = c; hex.value = c; });
+           sw.appendChild(b);
+         });
+     })();
+     </script>`,
   );
 }
