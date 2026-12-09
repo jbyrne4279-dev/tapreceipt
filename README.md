@@ -1,29 +1,77 @@
-# TapReceipt backend (MVP)
+# TapReceipt backend
 
-Payment system -> webhook -> receipt stored -> customer taps NFC card at the till -> receipt page.
+Payment succeeds -> provider webhook -> receipt stored -> customer taps the till's
+NFC card -> receipt page.
 
 ## Flow
 
-1. **Payment succeeds.** Your POS/payment system POSTs to `/webhook/generic/<shopId>` with an HMAC-SHA256 signature of the raw body in the `x-tapreceipt-signature` header.
-2. **Customer taps the till's NFC card.** The card holds `https://<your-domain>/r/<shopId>/<tillId>`. The server hands the newest unclaimed receipt at that till (within `CLAIM_WINDOW_SECONDS`) to that tap, once, and redirects to `/receipt/<uuid>`.
-3. **Receipt page** is a permanent, unguessable URL, valid 30 days. The customer bookmarks it.
+1. **Payment succeeds.** The payment provider POSTs to `/webhook/<provider>/<shopId>`.
+   TapReceipt verifies the signature using that provider's own scheme.
+2. **Customer taps the card.** The card holds `https://<domain>/r/<shopId>/<tillId>`.
+   The newest unclaimed receipt at that till (within `CLAIM_WINDOW_SECONDS`) is handed
+   to that tap, once, and redirects to `/receipt/<uuid>`.
+3. **Receipt page** is a permanent, unguessable URL, valid 30 days.
+
+## Supported providers
+
+| Provider  | Signature scheme | Till identified by |
+|-----------|------------------|--------------------|
+| `generic` | hex HMAC-SHA256 of the raw body, `x-tapreceipt-signature` | `tillId` in the body |
+| `stripe`  | `Stripe-Signature: t=…,v1=…`, HMAC-SHA256 over `{t}.{body}`, 5-min replay window | `metadata.till_id` |
+| `square`  | base64 HMAC-SHA256 over `notificationUrl + body`, `x-square-hmacsha256-signature` | `device_details.device_id`, else `location_id` |
+| `adyen`   | base64 HMAC-SHA256 over 8 colon-joined item fields, in `additionalData.hmacSignature` | `additionalData.terminalId` |
+
+Adding a provider is one file in `src/providers/` plus a line in `index.js`.
+Nothing else changes.
+
+**Line items are optional.** Card terminals usually report only a total — itemised
+lines come from the EPOS, not the payment processor. Receipts without lines show the
+total only. Stripe carries lines if you put them in `metadata.items`; the `generic`
+format takes them directly.
+
+## Setup
+
+    node scripts/setup.js providers                       # what's supported
+    node scripts/setup.js add-shop shop1 "My Shop"
+    node scripts/setup.js enable  shop1 stripe secret=whsec_...
+    # paste the printed webhook URL into the provider's dashboard,
+    # take one test payment, then:
+    node scripts/setup.js devices shop1                   # shows the device it saw
+    node scripts/setup.js map     shop1 stripe SR-7 till1
+    node scripts/setup.js cards   shop1                   # URLs to encode on cards
+
+A verified payment from an unmapped device is **not** stored; it's recorded in
+`unmapped_devices` so `devices` can offer it. That's what makes setup self-guiding:
+plug in the webhook, take one payment, pick the till.
 
 ## Run locally (no accounts needed)
 
     npm install
     cp .env.example .env
-    npm test          # 8 end-to-end tests, in-memory storage
-    npm run dev       # shop "demo", secret from DEV_WEBHOOK_SECRET
+    npm test            # 25 tests, in-memory storage
+    npm run dev
 
-## Go live
+## Deploy
 
-1. Create a Supabase project, run `supabase/schema.sql` in the SQL editor.
-2. Insert a shop: `insert into shops (shop_id, name, webhook_secret) values ('shop123', 'My Shop', '<long random string>');`
-3. Deploy this folder to Railway; set `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `PUBLIC_BASE_URL`.
-4. Encode each card (NFC Tools app) with `https://<domain>/r/shop123/till1`, `till2`, ...
+1. Run `supabase/schema.sql` in the Supabase SQL editor.
+2. Deploy to Railway. Set `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `PUBLIC_BASE_URL`.
+   Node 22+ is required (`@supabase/supabase-js` needs native WebSocket).
 
-## Known limits (deliberate for MVP)
+## Verification
 
-- Matching is "newest unclaimed payment at this till". Two payments within seconds of each other at one till can be swapped between customers. Fix later with a per-transaction signal from the POS.
-- Only the `generic` webhook adapter exists. SumUp/Square/Stripe/Adyen adapters should be written against each provider's real webhook docs (`src/providers.js`).
-- No rate limiting or retailer dashboard yet.
+Adyen publishes a worked HMAC example; the test suite checks our implementation
+reproduces their signature exactly, rather than only agreeing with itself. Stripe
+and Square are tested against signatures built to their documented schemes,
+including negative cases: wrong secret, replayed timestamp, wrong notification URL,
+and one shop's secret used against another shop.
+
+## Known limits
+
+- **Till matching is time-based.** "Newest unclaimed payment at this till" means two
+  payments seconds apart at one till could be swapped between customers. Fine for a
+  pilot; fixing it needs a per-transaction signal from the POS.
+- **SumUp and Zettle are not implemented.** SumUp's webhook carries only an event type
+  and an id, so the amount needs a follow-up authenticated API call. Zettle/PayPal uses
+  RSA certificate verification, not a shared secret. Both need their own work.
+- **Square line items** need a separate Orders API call; not done.
+- No rate limiting and no retailer dashboard yet.

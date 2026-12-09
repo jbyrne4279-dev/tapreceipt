@@ -13,10 +13,22 @@ const sb =
 export const usingSupabase = Boolean(sb);
 
 // In-memory store used when Supabase isn't configured (local dev + tests).
-const mem = { receipts: [] };
+const mem = { receipts: [], providers: new Map(), tills: new Map() };
 
 export function resetMemory() {
   mem.receipts = [];
+  mem.providers = new Map();
+  mem.tills = new Map();
+}
+
+/** Test/dev helper: configure a provider for a shop in memory. */
+export function _setProvider(shopId, provider, signingSecret, config = {}) {
+  mem.providers.set(`${shopId}:${provider}`, { signingSecret, config, enabled: true });
+}
+
+/** Test/dev helper: map a provider device ref to a till in memory. */
+export function _setTillMapping(shopId, provider, deviceRef, tillId) {
+  mem.tills.set(`${shopId}:${provider}:${deviceRef}`, tillId);
 }
 
 const toApi = (r) =>
@@ -32,15 +44,54 @@ const toApi = (r) =>
     expiresAt: r.expires_at,
   };
 
-export async function getShopSecret(shopId) {
-  if (!sb) return shopId === 'demo' ? process.env.DEV_WEBHOOK_SECRET ?? null : null;
+/**
+ * Returns { signingSecret, config } for a shop+provider, or null if not set up.
+ */
+export async function getProviderConfig(shopId, provider) {
+  if (!sb) {
+    const row = mem.providers.get(`${shopId}:${provider}`);
+    if (row?.enabled) return { signingSecret: row.signingSecret, config: row.config ?? {} };
+    if (shopId === 'demo' && provider === 'generic' && process.env.DEV_WEBHOOK_SECRET) {
+      return { signingSecret: process.env.DEV_WEBHOOK_SECRET, config: {} };
+    }
+    return null;
+  }
   const { data, error } = await sb
-    .from('shops')
-    .select('webhook_secret')
+    .from('shop_providers')
+    .select('signing_secret, config, enabled')
     .eq('shop_id', shopId)
+    .eq('provider', provider)
     .maybeSingle();
   if (error) throw error;
-  return data?.webhook_secret ?? null;
+  if (!data || !data.enabled) return null;
+  return { signingSecret: data.signing_secret, config: data.config ?? {} };
+}
+
+/** Maps a provider's device/terminal id to a TapReceipt till id. */
+export async function resolveTillId(shopId, provider, deviceRef) {
+  if (!deviceRef) return null;
+  if (!sb) return mem.tills.get(`${shopId}:${provider}:${deviceRef}`) ?? null;
+  const { data, error } = await sb
+    .from('till_mappings')
+    .select('till_id')
+    .eq('shop_id', shopId)
+    .eq('provider', provider)
+    .eq('device_ref', deviceRef)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.till_id ?? null;
+}
+
+/** Remembers a device id we couldn't map, so setup can offer it as a choice. */
+export async function noteUnmappedDevice(shopId, provider, deviceRef) {
+  if (!deviceRef) return;
+  if (!sb) return;
+  const { error } = await sb.rpc('note_unmapped_device', {
+    p_shop: shopId,
+    p_provider: provider,
+    p_ref: deviceRef,
+  });
+  if (error) console.error('noteUnmappedDevice failed', error);
 }
 
 /** Inserts a receipt. Idempotent on (provider, provider_txn_id). */
