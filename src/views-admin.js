@@ -49,6 +49,8 @@ export const loginPage = (shopId, error) =>
                autocomplete="current-password" style="width:100%;margin-bottom:10px">
         <button type="submit" style="width:100%">Sign in</button>
       </form>
+      <p class="muted" style="margin:14px 0 0;font-size:13px">
+        <a href="/admin/${encodeURIComponent(shopId)}/recover">Lost your token?</a></p>
     </div></div>`,
   );
 
@@ -68,7 +70,7 @@ function receiptStatus(r) {
     : '<span class="muted">Not collected</span>';
 }
 
-export function dashboardPage({ shop, stats, tills, unmapped, providers, receipts, blocks, quietHours, baseUrl, notice }) {
+export function dashboardPage({ shop, stats, tills, unmapped, providers, receipts, blocks, quietHours, billing, baseUrl, notice }) {
   // 11.2bn UK receipts a year produce ~28,000 tonnes of CO2 (Retail Times, 2024),
   // which is ~2.5g per receipt. Shown with its basis so it isn't a magic number.
   const co2Grams = Math.round(stats.count * 2.5);
@@ -120,9 +122,17 @@ export function dashboardPage({ shop, stats, tills, unmapped, providers, receipt
        <a href="/admin/${encodeURIComponent(shop.shopId)}/branding">Receipt design</a>
        <a href="/admin/${encodeURIComponent(shop.shopId)}/connections">Connections</a>
        <a href="/admin/${encodeURIComponent(shop.shopId)}/cards">NFC cards</a>
+       <a href="/admin/${encodeURIComponent(shop.shopId)}/team">Team</a>
        <a href="/admin/${encodeURIComponent(shop.shopId)}/settings">Settings</a>
      </nav>
      ${notice ? `<div class="card" style="border-left:4px solid #43a047">${esc(notice)}</div>` : ''}
+
+     ${
+       billing
+         ? `<div class="card" style="border-left:4px solid ${billing.tone === 'stop' ? '#b3261e' : '#f0a000'}">
+              <h2>Subscription</h2><p class="muted" style="margin:0">${esc(billing.text)}</p></div>`
+         : ''
+     }
 
      ${
        quietHours !== null && quietHours >= 24

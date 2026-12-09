@@ -51,6 +51,7 @@ export const page = (title, shopId, active, body) => `<!doctype html>
     <a href="/admin/${encodeURIComponent(shopId)}/branding" class="${active === 'branding' ? 'on' : ''}">Receipt design</a>
     <a href="/admin/${encodeURIComponent(shopId)}/connections" class="${active === 'connections' ? 'on' : ''}">Connections</a>
     <a href="/admin/${encodeURIComponent(shopId)}/cards" class="${active === 'cards' ? 'on' : ''}">NFC cards</a>
+    <a href="/admin/${encodeURIComponent(shopId)}/team" class="${active === 'team' ? 'on' : ''}">Team</a>
     <a href="/admin/${encodeURIComponent(shopId)}/settings" class="${active === 'settings' ? 'on' : ''}">Settings</a>
   </nav>
   ${body}
@@ -538,4 +539,114 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
      })();
      </script>`,
   );
+}
+
+/* ------------------------------------------------------- team access --- */
+
+export function teamPage({ shop, tokens, log, actor, issued, issuedLabel, error }) {
+  const rows = tokens
+    .map(
+      (t) => `<tr>
+        <td><strong>${esc(t.label)}</strong>${t.label === actor ? ' <span class="muted">(you)</span>' : ''}</td>
+        <td class="muted">${t.last_used_at ? esc(when(t.last_used_at)) : 'Never used'}</td>
+        <td style="text-align:right">
+          <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/team/${esc(t.id)}/revoke"
+                style="display:inline" onsubmit="return confirm('Revoke access for ${esc(t.label)}?')">
+            <button class="danger" type="submit">Revoke</button>
+          </form></td>
+      </tr>`,
+    )
+    .join('');
+
+  const logRows = log.length
+    ? log
+        .map(
+          (a) => `<tr><td class="muted">${esc(when(a.at))}</td><td>${esc(a.actor ?? '—')}</td>
+                  <td>${esc(a.action)}${
+                    a.detail && Object.keys(a.detail).length
+                      ? ` <span class="muted">${esc(Object.values(a.detail).join(', '))}</span>`
+                      : ''
+                  }</td></tr>`,
+        )
+        .join('')
+    : `<tr><td colspan="3" class="muted">Nothing yet.</td></tr>`;
+
+  return page(
+    shop.name,
+    shop.shopId,
+    'team',
+    `${flash(null, error)}
+     ${
+       issued
+         ? `<div class="card" style="border-left:4px solid #43a047">
+              <h2>Access token for ${esc(issuedLabel ?? 'the new person')}</h2>
+              <div style="background:#0d2137;color:#7fd4ff;padding:14px 16px;border-radius:9px;
+                          font-family:ui-monospace,Menlo,monospace;font-size:15px;word-break:break-all">${esc(issued)}</div>
+              <p class="hint" style="margin:10px 0 0">Give this to them now. Only a hash is stored,
+              so it cannot be shown again — if it is lost, revoke it and add them afresh.</p>
+            </div>`
+         : ''
+     }
+
+     <div class="card"><h2>Who can sign in</h2>
+       <p class="hint">Each person gets their own token, so someone leaving means revoking theirs
+       rather than changing a password everybody shares. Actions below are recorded against the
+       name on the token used.</p>
+       <table><thead><tr><th>Name</th><th>Last used</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+       <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/team" class="row" style="margin-top:16px">
+         <input name="label" placeholder="Manager Dan" required maxlength="40" style="width:220px">
+         <button type="submit">Add person</button>
+       </form>
+     </div>
+
+     <div class="card"><h2>Activity</h2>
+       <p class="hint">The last 50 changes made in this dashboard.</p>
+       <table><thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead><tbody>${logRows}</tbody></table>
+     </div>`,
+  );
+}
+
+/* ---------------------------------------------------------- recovery --- */
+
+export function recoverPage({ shopId, emailConfigured, sent, issued, error }) {
+  const body = issued
+    ? `<div class="card" style="border-left:4px solid #43a047">
+         <h2>New access token</h2>
+         <div style="background:#0d2137;color:#7fd4ff;padding:14px 16px;border-radius:9px;
+                     font-family:ui-monospace,Menlo,monospace;font-size:15px;word-break:break-all">${esc(issued)}</div>
+         <p class="hint" style="margin:10px 0 0">Copy it now — it cannot be shown again.</p>
+         <p><a href="/admin/${encodeURIComponent(shopId)}/login">Sign in</a></p>
+       </div>`
+    : sent
+      ? `<div class="card"><h2>Check your email</h2>
+           <p class="hint" style="margin:0">If that address is on this shop, a link is on its way.
+           It lasts an hour and works once.${
+             emailConfigured ? '' : ' <strong>Email is not configured on this deployment, so nothing was actually sent.</strong>'
+           }</p></div>`
+      : `<div class="card"><h2>Lost your access token?</h2>
+           <p class="hint">Enter the email address on this shop and we will send a link to issue a
+           new one. Tokens are stored only as hashes, so the old one cannot be recovered.</p>
+           ${error ? `<div class="err">${esc(error)}</div>` : ''}
+           <form method="post" action="/admin/${encodeURIComponent(shopId)}/recover" class="row">
+             <input name="email" type="email" required placeholder="you@example.com" style="width:240px">
+             <button type="submit">Send link</button>
+           </form>
+           ${emailConfigured ? '' : '<p class="hint" style="margin:14px 0 0;color:#8a5a00">Email is not configured on this deployment, so the link will be logged rather than sent.</p>'}
+         </div>`;
+
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Recover access — TapReceipt</title>
+<style>
+  body{margin:0;background:#eaf4fb;font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#0a1f3c}
+  .wrap{max-width:520px;margin:0 auto;padding:12vh 16px}
+  .card{background:#fff;border-radius:14px;box-shadow:0 4px 18px rgba(13,79,124,.08);padding:22px}
+  .card h2{font-size:13px;text-transform:uppercase;letter-spacing:1.2px;color:#1a6fa8;margin:0 0 10px}
+  .hint{color:#6b8296;font-size:13.5px}
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+  input{font:inherit;padding:9px 11px;border:1px solid #cfdce6;border-radius:8px}
+  button{font:inherit;padding:9px 18px;border:0;border-radius:8px;background:#1a6fa8;color:#fff;cursor:pointer}
+  .err{background:#fdecea;color:#b3261e;padding:10px 14px;border-radius:8px;font-size:14px;margin-bottom:12px}
+  a{color:#1a6fa8}
+</style></head><body><div class="wrap">${body}</div></body></html>`;
 }

@@ -157,6 +157,29 @@ instances, and an attacker who rotates IPs defeats it. It raises the cost; it do
 hole. Closing it properly needs something only the paying customer knows — the amount, or the
 last four digits — which costs the frictionless tap that is the whole point.
 
+## Team access and recovery
+
+Each person who can sign in has their own named token, so someone leaving means revoking theirs
+rather than changing a password the whole shop shares. Every change in the dashboard is recorded
+against the name on the token used, and shown on the Team page.
+
+The last remaining token cannot be revoked — doing so would lock the shop out permanently with no
+way back.
+
+Lost tokens are recovered by email: a single-use link, valid an hour, that issues a new token.
+Only hashes are stored, so the old one is genuinely unrecoverable. The response is identical
+whether or not the address matches, so the endpoint cannot be used to discover which email belongs
+to which shop. Set `RESEND_API_KEY` to send mail; without it the link is logged and the page says
+plainly that nothing was sent, rather than pretending to work.
+
+## Subscriptions
+
+`billing.js` holds one deliberate product decision: **when a shop stops paying, their customers'
+receipts keep working**, and new ones are still collected. The customer did not fail to pay, and a
+receipt records a purchase they already made — breaking those links would punish the wrong person
+and destroy trust in the tap. What locks instead is the shop's ability to change things: no new
+connections, no new tills, no design changes. There are tests for both halves.
+
 ## Data protection
 
 Receipts are purchase records tied to a time and place, so the 30-day promise has to be real:

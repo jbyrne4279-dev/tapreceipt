@@ -34,12 +34,18 @@ const mem = {
   unmapped: new Map(),
   blocks: new Map(),
   logos: new Map(),
+  tokens: new Map(),
+  audit: [],
+  recovery: new Map(),
 };
 
 export function resetMemory() {
   brandingCache.clear();
   logoCache.clear();
   mem.logos = new Map();
+  mem.tokens = new Map();
+  mem.audit = [];
+  mem.recovery = new Map();
   mem.receipts = [];
   mem.providers = new Map();
   mem.tills = new Map();
@@ -49,13 +55,23 @@ export function resetMemory() {
 }
 
 /** Test/dev helper: create a shop in memory. */
-export function _setShop(shopId, name, adminTokenHash = null, claimWindowSeconds = null) {
+export function _setShop(shopId, name, adminTokenHash = null, claimWindowSeconds = null, extra = {}) {
   mem.shops.set(shopId, {
     shop_id: shopId,
     name,
     admin_token_hash: adminTokenHash,
     claim_window_seconds: claimWindowSeconds,
+    ...extra,
   });
+  // Mirrors the SQL migration, which carries the existing single token across
+  // as the owner's named token.
+  if (adminTokenHash) {
+    const id = randomUUID();
+    mem.tokens.set(id, {
+      id, shop_id: shopId, label: 'Owner', token_hash: adminTokenHash,
+      created_at: new Date().toISOString(), last_used_at: null, revoked_at: null,
+    });
+  }
 }
 
 /** Test/dev helper: configure a provider for a shop in memory. */
@@ -761,4 +777,188 @@ export async function hoursSinceLastReceipt(shopId) {
 export function _setCreatedAt(id, iso) {
   const row = mem.receipts.find((x) => x.id === id);
   if (row) row.created_at = iso;
+}
+
+/* --------------------------------------------------- access tokens --- */
+
+/** Finds a live token by its hash, across all shops. Returns null if revoked. */
+export async function findToken(shopId, tokenHash) {
+  if (!sb) {
+    const t = [...mem.tokens.values()].find(
+      (x) => x.shop_id === shopId && x.token_hash === tokenHash && !x.revoked_at,
+    );
+    return t ? { id: t.id, label: t.label } : null;
+  }
+  const { data, error } = await sb
+    .from('shop_tokens')
+    .select('id, label, revoked_at')
+    .eq('shop_id', shopId)
+    .eq('token_hash', tokenHash)
+    .is('revoked_at', null)
+    .maybeSingle();
+  if (error) throw error;
+  return data ? { id: data.id, label: data.label } : null;
+}
+
+export async function touchToken(id) {
+  if (!sb) {
+    const t = mem.tokens.get(id);
+    if (t) t.last_used_at = new Date().toISOString();
+    return;
+  }
+  await sb.from('shop_tokens').update({ last_used_at: new Date().toISOString() }).eq('id', id);
+}
+
+export async function createToken(shopId, label, tokenHash) {
+  const id = randomUUID();
+  if (!sb) {
+    mem.tokens.set(id, {
+      id, shop_id: shopId, label, token_hash: tokenHash,
+      created_at: new Date().toISOString(), last_used_at: null, revoked_at: null,
+    });
+    return { id, label };
+  }
+  const { data, error } = await sb
+    .from('shop_tokens')
+    .insert({ shop_id: shopId, label, token_hash: tokenHash })
+    .select('id, label')
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function listTokens(shopId) {
+  if (!sb) {
+    return [...mem.tokens.values()]
+      .filter((t) => t.shop_id === shopId && !t.revoked_at)
+      .map((t) => ({ id: t.id, label: t.label, created_at: t.created_at, last_used_at: t.last_used_at }));
+  }
+  const { data, error } = await sb
+    .from('shop_tokens')
+    .select('id, label, created_at, last_used_at')
+    .eq('shop_id', shopId)
+    .is('revoked_at', null)
+    .order('created_at');
+  if (error) throw error;
+  return data;
+}
+
+/** Revokes a token. Refuses to remove the last one, which would lock the shop out. */
+export async function revokeToken(shopId, id) {
+  const live = await listTokens(shopId);
+  if (live.length <= 1) return { ok: false, reason: 'last_token' };
+  if (!live.some((t) => t.id === id)) return { ok: false, reason: 'not_found' };
+
+  if (!sb) {
+    const t = mem.tokens.get(id);
+    if (t) t.revoked_at = new Date().toISOString();
+    return { ok: true };
+  }
+  const { error } = await sb
+    .from('shop_tokens')
+    .update({ revoked_at: new Date().toISOString() })
+    .eq('shop_id', shopId)
+    .eq('id', id);
+  if (error) throw error;
+  return { ok: true };
+}
+
+/* ------------------------------------------------------- audit log --- */
+
+export async function audit(shopId, actor, action, detail = {}) {
+  if (!sb) {
+    mem.audit.push({ shop_id: shopId, actor, action, detail, at: new Date().toISOString() });
+    return;
+  }
+  const { error } = await sb.from('audit_log').insert({ shop_id: shopId, actor, action, detail });
+  if (error) console.error('audit failed', error); // never block the action itself
+}
+
+export async function listAudit(shopId, limit = 100) {
+  if (!sb) {
+    return mem.audit.filter((a) => a.shop_id === shopId).slice(-limit).reverse();
+  }
+  const { data, error } = await sb
+    .from('audit_log')
+    .select('actor, action, detail, at')
+    .eq('shop_id', shopId)
+    .order('at', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  return data;
+}
+
+/* -------------------------------------------------------- recovery --- */
+
+export async function createRecovery(shopId, tokenHash, expiresAt) {
+  if (!sb) {
+    mem.recovery.set(tokenHash, { shop_id: shopId, expires_at: expiresAt, used_at: null });
+    return;
+  }
+  const { error } = await sb
+    .from('recovery_tokens')
+    .insert({ shop_id: shopId, token_hash: tokenHash, expires_at: expiresAt });
+  if (error) throw error;
+}
+
+/** Consumes a recovery token. Single use: a second attempt fails. */
+export async function useRecovery(tokenHash) {
+  if (!sb) {
+    const row = mem.recovery.get(tokenHash);
+    if (!row || row.used_at || new Date(row.expires_at) < new Date()) return null;
+    row.used_at = new Date().toISOString();
+    return { shopId: row.shop_id };
+  }
+  const { data, error } = await sb
+    .from('recovery_tokens')
+    .select('shop_id, expires_at, used_at')
+    .eq('token_hash', tokenHash)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data || data.used_at || new Date(data.expires_at) < new Date()) return null;
+
+  const { error: upError } = await sb
+    .from('recovery_tokens')
+    .update({ used_at: new Date().toISOString() })
+    .eq('token_hash', tokenHash)
+    .is('used_at', null);
+  if (upError) throw upError;
+  return { shopId: data.shop_id };
+}
+
+export async function findShopByEmail(email) {
+  if (!sb) {
+    return [...mem.shops.values()].find((s) => s.email && s.email.toLowerCase() === email)?.shop_id ?? null;
+  }
+  const { data, error } = await sb
+    .from('shops')
+    .select('shop_id')
+    .ilike('email', email)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.shop_id ?? null;
+}
+
+/* --------------------------------------------------- subscription --- */
+
+export async function getSubscription(shopId) {
+  if (!sb) {
+    const s = mem.shops.get(shopId);
+    return s
+      ? {
+          plan: s.plan ?? 'starter',
+          status: s.subscription_status ?? 'trialing',
+          trialEndsAt: s.trial_ends_at ?? new Date(Date.now() + 30 * 864e5).toISOString(),
+        }
+      : null;
+  }
+  const { data, error } = await sb
+    .from('shops')
+    .select('plan, subscription_status, trial_ends_at')
+    .eq('shop_id', shopId)
+    .maybeSingle();
+  if (error) throw error;
+  return data
+    ? { plan: data.plan, status: data.subscription_status, trialEndsAt: data.trial_ends_at }
+    : null;
 }

@@ -13,6 +13,17 @@ import {
   findReceiptsByCode,
   eraseShop,
   hoursSinceLastReceipt,
+  findToken,
+  touchToken,
+  createToken,
+  listTokens,
+  revokeToken,
+  audit,
+  listAudit,
+  createRecovery,
+  useRecovery,
+  findShopByEmail,
+  getSubscription,
   setLogo,
   deleteLogo,
   getLogo,
@@ -33,10 +44,15 @@ import {
   receiptsListPage,
   receiptDetailPage,
   brandingPage,
+  teamPage,
+  recoverPage,
 } from './views-manage.js';
 import { receiptPage } from './views.js';
 import { parseBranding, parseLogoUpload, InvalidBranding } from './branding.js';
-import { createHash } from 'node:crypto';
+import { subscriptionState, subscriptionNotice } from './billing.js';
+import { createHash, randomBytes } from 'node:crypto';
+import { sendEmail, emailConfigured } from './email.js';
+import { rateLimit } from './ratelimit.js';
 import {
   hashToken,
   constantTimeEqual,
@@ -57,6 +73,25 @@ export function adminRouter() {
 
   const baseUrl = () => (process.env.PUBLIC_BASE_URL ?? '').replace(/\/$/, '');
 
+  /**
+   * Blocks configuration changes when a subscription has lapsed. Reading, and
+   * receipts themselves, are never gated — see billing.js for why.
+   */
+  const requireActive = async (req, res, next) => {
+    try {
+      const { canConfigure } = subscriptionState(await getSubscription(req.shopId));
+      if (!canConfigure) {
+        return res.status(402).send(
+          'Your subscription has lapsed, so settings are locked. Customer receipts are unaffected.',
+        );
+      }
+      next();
+    } catch (e) {
+      next(e);
+    }
+  };
+
+
   r.get('/:shopId/login', (req, res) => {
     if (!ID_RE.test(req.params.shopId)) return res.status(404).send('Not found');
     res.send(loginPage(req.params.shopId));
@@ -66,16 +101,81 @@ export function adminRouter() {
     try {
       const { shopId } = req.params;
       if (!ID_RE.test(shopId)) return res.status(404).send('Not found');
-      const shop = await getShop(shopId);
       const token = String(req.body?.token ?? '');
+      const match = token ? await findToken(shopId, hashToken(token)) : null;
 
-      // Same response whether the shop is missing, has no token set, or the
-      // token is wrong — otherwise this endpoint enumerates valid shop ids.
-      if (!shop?.adminTokenHash || !constantTimeEqual(hashToken(token), shop.adminTokenHash)) {
+      // Same response whether the shop is missing, the token is revoked, or it
+      // is simply wrong — otherwise this endpoint enumerates valid shop ids.
+      if (!match) {
         return res.status(401).send(loginPage(shopId, 'That access token was not recognised.'));
       }
-      setSessionCookie(res, shopId);
+      await touchToken(match.id);
+      setSessionCookie(res, shopId, { tokenId: match.id, label: match.label });
+      await audit(shopId, match.label, 'signed in');
       res.redirect(302, `/admin/${encodeURIComponent(shopId)}`);
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  /* ---------------------------------------------------------- recovery --- */
+
+  r.get('/:shopId/recover', (req, res) => {
+    if (!ID_RE.test(req.params.shopId)) return res.status(404).send('Not found');
+    res.send(recoverPage({ shopId: req.params.shopId, emailConfigured: emailConfigured() }));
+  });
+
+  r.post('/:shopId/recover', rateLimit({ windowMs: 60 * 60 * 1000, max: 5 }), async (req, res, next) => {
+    try {
+      const { shopId } = req.params;
+      if (!ID_RE.test(shopId)) return res.status(404).send('Not found');
+      const email = String(req.body?.email ?? '').trim().toLowerCase();
+
+      const owner = email ? await findShopByEmail(email) : null;
+      if (owner === shopId) {
+        const token = randomBytes(24).toString('base64url');
+        await createRecovery(
+          shopId,
+          hashToken(token),
+          new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        );
+        const link = `${baseUrl()}/admin/${encodeURIComponent(shopId)}/recover/${token}`;
+        await sendEmail({
+          to: email,
+          subject: 'Get back into your TapReceipt dashboard',
+          text: `Open this link within the hour to issue yourself a new access token:\n\n${link}\n\nIf you did not ask for this, ignore it — nothing has changed.`,
+        });
+      }
+
+      // Identical response either way: this must not reveal which email
+      // belongs to which shop.
+      res.send(
+        recoverPage({
+          shopId,
+          emailConfigured: emailConfigured(),
+          sent: true,
+        }),
+      );
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  r.get('/:shopId/recover/:token', async (req, res, next) => {
+    try {
+      const found = await useRecovery(hashToken(req.params.token));
+      if (!found || found.shopId !== req.params.shopId) {
+        return res.status(400).send(
+          recoverPage({ shopId: req.params.shopId, emailConfigured: emailConfigured(),
+            error: 'That link has expired or has already been used.' }),
+        );
+      }
+      const token = randomBytes(24).toString('base64url');
+      await createToken(found.shopId, 'Recovered access', hashToken(token));
+      await audit(found.shopId, 'recovery', 'issued new access by email');
+      res.send(
+        recoverPage({ shopId: found.shopId, emailConfigured: emailConfigured(), issued: token }),
+      );
     } catch (e) {
       next(e);
     }
@@ -99,6 +199,7 @@ export function adminRouter() {
         listClaimBlocks(req.shopId),
       ]);
       const quietHours = await hoursSinceLastReceipt(req.shopId);
+      const billing = subscriptionNotice(subscriptionState(await getSubscription(req.shopId)));
       res.set('Cache-Control', 'no-store').send(
         dashboardPage({
           shop,
@@ -109,6 +210,7 @@ export function adminRouter() {
           receipts,
           blocks,
           quietHours,
+          billing,
           baseUrl: baseUrl(),
           notice: req.query.mapped ? `Mapped to ${req.query.mapped}.` : null,
         }),
@@ -118,17 +220,76 @@ export function adminRouter() {
     }
   });
 
-  r.post('/:shopId/map', requireShopSession, async (req, res, next) => {
+  r.post('/:shopId/map', requireShopSession, requireActive, async (req, res, next) => {
     try {
       const { provider, deviceRef, tillId } = req.body ?? {};
       if (!provider || !deviceRef || !ID_RE.test(String(tillId ?? ''))) {
         return res.status(400).send('Invalid till id.');
       }
       await addTillMapping(req.shopId, String(provider), String(deviceRef), String(tillId));
+      await audit(req.shopId, req.actor, 'mapped till', { provider, deviceRef, tillId });
       res.redirect(
         302,
         `/admin/${encodeURIComponent(req.shopId)}?mapped=${encodeURIComponent(tillId)}`,
       );
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  /* ------------------------------------------------------ team access --- */
+
+  r.get('/:shopId/team', requireShopSession, async (req, res, next) => {
+    try {
+      const [shop, tokens, log] = await Promise.all([
+        getShop(req.shopId), listTokens(req.shopId), listAudit(req.shopId, 50),
+      ]);
+      res.set('Cache-Control', 'no-store').send(
+        teamPage({
+          shop, tokens, log, actor: req.actor,
+          issued: typeof req.query.issued === 'string' ? req.query.issued : null,
+          issuedLabel: typeof req.query.label === 'string' ? req.query.label : null,
+          error: typeof req.query.err === 'string' ? req.query.err : null,
+        }),
+      );
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  r.post('/:shopId/team', requireShopSession, requireActive, async (req, res, next) => {
+    try {
+      const label = String(req.body?.label ?? '').trim().slice(0, 40);
+      if (!label) return res.status(400).send('Give this person a name.');
+      const token = randomBytes(24).toString('base64url');
+      await createToken(req.shopId, label, hashToken(token));
+      await audit(req.shopId, req.actor, 'added access', { label });
+      // Shown once on the next page; only the hash is stored.
+      res.redirect(
+        302,
+        `/admin/${encodeURIComponent(req.shopId)}/team?issued=${encodeURIComponent(token)}&label=${encodeURIComponent(label)}`,
+      );
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  r.post('/:shopId/team/:id/revoke', requireShopSession, async (req, res, next) => {
+    try {
+      const result = await revokeToken(req.shopId, req.params.id);
+      if (!result.ok) {
+        const msg = result.reason === 'last_token'
+          ? 'That is the only way into this shop, so it cannot be revoked. Add another first.'
+          : 'That access has already gone.';
+        return res.redirect(302, `/admin/${encodeURIComponent(req.shopId)}/team?err=${encodeURIComponent(msg)}`);
+      }
+      await audit(req.shopId, req.actor, 'revoked access', { id: req.params.id });
+      // Revoking your own access ends your session too.
+      if (req.tokenId === req.params.id) {
+        clearSessionCookie(res);
+        return res.redirect(302, `/admin/${encodeURIComponent(req.shopId)}/login`);
+      }
+      res.redirect(302, `/admin/${encodeURIComponent(req.shopId)}/team`);
     } catch (e) {
       next(e);
     }
@@ -142,6 +303,7 @@ export function adminRouter() {
       if (String(req.body?.confirm ?? '').trim() !== req.shopId) {
         return res.status(400).send('Type the shop id exactly to confirm erasure.');
       }
+      await audit(req.shopId, req.actor, 'erased shop');
       const removed = await eraseShop(req.shopId);
       clearSessionCookie(res);
       res.status(200).send(
@@ -211,7 +373,7 @@ export function adminRouter() {
     }
   });
 
-  r.post('/:shopId/branding', requireShopSession, async (req, res, next) => {
+  r.post('/:shopId/branding', requireShopSession, requireActive, async (req, res, next) => {
     try {
       let branding;
       try {
@@ -246,6 +408,7 @@ export function adminRouter() {
       }
 
       await setBranding(req.shopId, branding);
+      await audit(req.shopId, req.actor, 'changed receipt design');
       res.redirect(302, `/admin/${encodeURIComponent(req.shopId)}/branding?ok=1`);
     } catch (e) {
       next(e);
@@ -302,7 +465,7 @@ export function adminRouter() {
     }
   });
 
-  r.post('/:shopId/connections/:provider', requireShopSession, async (req, res, next) => {
+  r.post('/:shopId/connections/:provider', requireShopSession, requireActive, async (req, res, next) => {
     try {
       const { provider } = req.params;
       const adapter = providers[provider];
@@ -330,13 +493,14 @@ export function adminRouter() {
       if (provider === 'square') config.notificationUrl = `${baseUrl()}/webhook/square/${req.shopId}`;
 
       await upsertShopProvider(req.shopId, provider, secret, config);
+      await audit(req.shopId, req.actor, 'connected provider', { provider });
       res.redirect(302, `/admin/${encodeURIComponent(req.shopId)}/connections?ok=${encodeURIComponent(`${adapter.label} connected.`)}`);
     } catch (e) {
       next(e);
     }
   });
 
-  r.post('/:shopId/connections/:provider/toggle', requireShopSession, async (req, res, next) => {
+  r.post('/:shopId/connections/:provider/toggle', requireShopSession, requireActive, async (req, res, next) => {
     try {
       const current = (await listShopProviders(req.shopId)).find((p) => p.provider === req.params.provider);
       if (!current) return res.status(404).send('Not connected');
@@ -347,9 +511,10 @@ export function adminRouter() {
     }
   });
 
-  r.post('/:shopId/connections/:provider/remove', requireShopSession, async (req, res, next) => {
+  r.post('/:shopId/connections/:provider/remove', requireShopSession, requireActive, async (req, res, next) => {
     try {
       await removeShopProvider(req.shopId, req.params.provider);
+      await audit(req.shopId, req.actor, 'disconnected provider', { provider: req.params.provider });
       res.redirect(302, `/admin/${encodeURIComponent(req.shopId)}/connections?ok=${encodeURIComponent('Disconnected.')}`);
     } catch (e) {
       next(e);
