@@ -162,3 +162,42 @@ test('every management page requires a session', async () => {
     assert.equal(res.status, 302);
   }
 });
+
+test('a two-field credential provider connects through the website', async () => {
+  const res = await post('/admin/s1/connections/eposnow', {
+    cred_username: 'epos-key',
+    cred_password: 'epos-secret',
+    cfg_amountFormat: 'decimal',
+  });
+  assert.equal(res.status, 302);
+
+  const cfg = await getProviderConfig('s1', 'eposnow');
+  assert.deepEqual(JSON.parse(cfg.signingSecret), { username: 'epos-key', password: 'epos-secret' });
+  assert.equal(cfg.config.amountFormat, 'decimal');
+});
+
+test('a two-field provider refuses a half-filled form', async () => {
+  const res = await post('/admin/s1/connections/eposnow', { cred_username: 'only-user' });
+  assert.equal(res.status, 400);
+  assert.equal(await getProviderConfig('s1', 'eposnow'), null);
+});
+
+test('an invalid amount format is rejected', async () => {
+  const res = await post('/admin/s1/connections/eposnow', {
+    cred_username: 'u',
+    cred_password: 'p',
+    cfg_amountFormat: 'furlongs',
+  });
+  assert.equal(res.status, 400);
+});
+
+test('neither credential is rendered back to the page', async () => {
+  await post('/admin/s1/connections/eposnow', {
+    cred_username: 'epos-key-xyz',
+    cred_password: 'epos-secret-abc',
+    cfg_amountFormat: 'decimal',
+  });
+  const html = await (await get('/admin/s1/connections')).text();
+  assert.ok(!html.includes('epos-key-xyz'));
+  assert.ok(!html.includes('epos-secret-abc'));
+});

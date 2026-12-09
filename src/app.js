@@ -68,7 +68,7 @@ export function createApp() {
       });
       if (!ok) return res.status(401).json({ error: 'invalid signature' });
 
-      const parsed = adapter.parse({ body: req.body, config: cfg.config });
+      const parsed = adapter.parse({ body: req.body, headers: req.headers, config: cfg.config });
 
       // Acknowledge events we deliberately don't act on, so they aren't retried.
       if (parsed.kind === 'ignore') return ack(res, adapter, { ok: true, ignored: true });

@@ -20,9 +20,33 @@ NFC card -> receipt page.
 | `stripe`  | `Stripe-Signature: t=…,v1=…`, HMAC-SHA256 over `{t}.{body}`, 5-min replay window | `metadata.till_id` |
 | `square`  | base64 HMAC-SHA256 over `notificationUrl + body`, `x-square-hmacsha256-signature` | `device_details.device_id`, else `location_id` |
 | `adyen`   | base64 HMAC-SHA256 over 8 colon-joined item fields, in `additionalData.hmacSignature` | `additionalData.terminalId` |
+| `eposnow` | **inbound Basic Auth** — Epos Now does not sign webhooks | `DeviceId` |
 
 Adding a provider is one file in `src/providers/` plus a line in `index.js`.
 Nothing else changes.
+
+### Epos Now, and why it is the odd one out
+
+The payment providers tell you an amount; the EPOS tells you what was bought. Epos Now is
+therefore the first connection that yields an itemised receipt rather than a total.
+
+It also breaks two assumptions the other adapters share:
+
+- **No signature.** Epos Now's docs describe no HMAC and state that a device's access
+  credentials are "not currently used for Webhooks". What it does offer is Basic Auth
+  credentials it sends *to* your endpoint, so that is what we verify. This is a shared bearer
+  credential, not a signature: replayable by anyone who captures it, and only acceptable over
+  TLS. It is weaker than every other connection here.
+- **Ambiguous amounts.** `Amount` is typed as a bare `number` with no stated unit, so each shop
+  chooses decimal or minor units when connecting. Guessing wrong is a 100x error on every
+  receipt, so a value that contradicts the setting is refused rather than converted. Verify it
+  against the first real transaction.
+
+Line item field names are undocumented, so extraction is tolerant: several plausible names are
+accepted and anything unrecognisable is skipped, leaving a total-only receipt rather than an
+invented one. If the webhook body turns out to carry only an id rather than the transaction,
+that is refused with a clear message instead of storing a £0.00 receipt — supporting it would
+need an authenticated API fetch that is not built yet.
 
 **Line items are optional.** Card terminals usually report only a total — itemised
 lines come from the EPOS, not the payment processor. Receipts without lines show the

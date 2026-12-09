@@ -82,11 +82,33 @@ export function connectionsPage({ shop, configured, catalogue, baseUrl, notice, 
 
       const extra = (p.requiredConfig ?? [])
         .filter((k) => k !== 'notificationUrl')
+        .map((k) => `<input name="cfg_${esc(k)}" placeholder="${esc(k)}" required style="width:190px">`)
+        .join(' ');
+
+      const credInputs = (p.credentials ?? [{ name: 'secret', label: 'Signing secret' }])
         .map(
-          (k) =>
-            `<input name="cfg_${esc(k)}" placeholder="${esc(k)}" required style="width:190px">`,
+          (c) =>
+            `<input name="cred_${esc(c.name)}" type="password" required autocomplete="off"
+                    style="width:230px" placeholder="${esc(live ? `Replace ${c.label.toLowerCase()}` : c.label)}">`,
         )
         .join(' ');
+
+      // Epos Now reports a bare number with no stated unit, so the shop must say
+      // which it is. Getting it wrong is a 100x error on every receipt.
+      const amountChoice =
+        p.id === 'eposnow'
+          ? `<label style="display:block;margin:12px 0 4px;font-size:12px;color:#6b8296">Amount format
+               <select name="cfg_amountFormat" style="margin-left:8px">
+                 <option value="decimal">Decimal — 12.97 means £12.97</option>
+                 <option value="minor">Minor units — 1297 means £12.97</option>
+               </select></label>
+             <p class="hint" style="margin:4px 0 10px;color:#8a5a00">Check this against your first real
+             transaction. If it is wrong, every receipt is out by 100x.</p>`
+          : '';
+
+      const note = p.authNote
+        ? `<p class="hint" style="margin:0 0 12px;color:#8a5a00">${esc(p.authNote)}</p>`
+        : '';
 
       return `<div class="card">
         <div class="row" style="justify-content:space-between">
@@ -94,13 +116,13 @@ export function connectionsPage({ shop, configured, catalogue, baseUrl, notice, 
           <div class="row">${actions}</div>
         </div>
         <p class="hint" style="margin:10px 0 12px">${esc(p.secretLabel)}</p>
+        ${note}
         <div class="muted" style="margin-bottom:12px">Webhook URL &mdash; paste this into ${esc(p.label)}:<br>
           <code>${esc(webhook)}</code></div>
-        <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/connections/${p.id}" class="row">
-          <input name="secret" type="password" placeholder="${live ? 'Replace signing secret' : 'Signing secret'}"
-                 required style="width:250px" autocomplete="off">
-          ${extra}
-          <button type="submit">${live ? 'Update' : 'Connect'}</button>
+        <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/connections/${p.id}">
+          ${amountChoice}
+          <div class="row">${credInputs} ${extra}
+            <button type="submit">${live ? 'Update' : 'Connect'}</button></div>
         </form>
       </div>`;
     })

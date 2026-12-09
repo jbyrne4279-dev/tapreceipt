@@ -136,12 +136,23 @@ export function adminRouter() {
       const adapter = providers[provider];
       if (!adapter) return res.status(404).send('Unknown provider');
 
-      const secret = String(req.body?.secret ?? '').trim();
-      if (!secret) return res.status(400).send('A signing secret is required.');
+      // One field stays a bare string; several are bundled as JSON. Either way
+      // this lands in signing_secret, which is never rendered back to the page.
+      const fields = adapter.credentials ?? [{ name: 'secret' }];
+      const entered = {};
+      for (const f of fields) {
+        const v = String(req.body?.[`cred_${f.name}`] ?? req.body?.secret ?? '').trim();
+        if (!v) return res.status(400).send(`Missing ${f.label ?? f.name}.`);
+        entered[f.name] = v;
+      }
+      const secret = fields.length === 1 ? entered[fields[0].name] : JSON.stringify(entered);
 
       const config = { ...(adapter.defaultConfig ?? {}) };
       for (const [k, v] of Object.entries(req.body ?? {})) {
         if (k.startsWith('cfg_')) config[k.slice(4)] = String(v);
+      }
+      if (config.amountFormat && !['decimal', 'minor'].includes(config.amountFormat)) {
+        return res.status(400).send('Amount format must be decimal or minor.');
       }
       // Square signs its own notification URL, so it must match ours exactly.
       if (provider === 'square') config.notificationUrl = `${baseUrl()}/webhook/square/${req.shopId}`;

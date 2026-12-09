@@ -2,6 +2,7 @@ import { generic } from './generic.js';
 import { stripe } from './stripe.js';
 import { square } from './square.js';
 import { adyen } from './adyen.js';
+import { eposnow } from './eposnow.js';
 
 export { BadPayload, validateNormalised, validateRefund } from './shared.js';
 
@@ -12,7 +13,7 @@ export { BadPayload, validateNormalised, validateRefund } from './shared.js';
  *
  * Adding a provider means adding one file here — nothing else changes.
  */
-export const providers = { generic, stripe, square, adyen };
+export const providers = { generic, stripe, square, adyen, eposnow };
 
 export const listProviders = () =>
   Object.entries(providers).map(([id, p]) => ({
@@ -21,4 +22,6 @@ export const listProviders = () =>
     secretLabel: p.secretLabel,
     requiredConfig: p.requiredConfig ?? [],
     defaultConfig: p.defaultConfig ?? {},
+    credentials: p.credentials ?? [{ name: 'secret', label: 'Signing secret' }],
+    authNote: p.authNote ?? null,
   }));
