@@ -7,8 +7,10 @@ import {
   insertReceipt,
   claimLatestForTill,
   getReceipt,
+  getShopName,
 } from './db.js';
 import { receiptPage, messagePage } from './views.js';
+import { adminRouter } from './admin.js';
 
 const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -28,6 +30,8 @@ export function createApp() {
   );
 
   app.get('/health', (_req, res) => res.json({ ok: true }));
+
+  app.use('/admin', adminRouter());
 
   // Payment system -> TapReceipt. One endpoint shape for every provider.
   app.post('/webhook/:provider/:shopId', async (req, res, next) => {
@@ -125,7 +129,8 @@ export function createApp() {
       if (expired) {
         return res.status(410).send(messagePage('Receipt expired', 'Receipts are kept for 30 days.'));
       }
-      res.set('Cache-Control', 'private, max-age=300').send(receiptPage(receipt));
+      const shopName = await getShopName(receipt.shopId);
+      res.set('Cache-Control', 'private, max-age=300').send(receiptPage(receipt, shopName));
     } catch (e) {
       next(e);
     }

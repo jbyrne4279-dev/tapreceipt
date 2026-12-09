@@ -5,6 +5,7 @@ create table if not exists shops (
   shop_id        text primary key,
   name           text not null,
   webhook_secret text not null,
+  admin_token_hash text,
   created_at     timestamptz not null default now()
 );
 

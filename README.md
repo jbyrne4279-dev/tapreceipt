@@ -75,3 +75,17 @@ and one shop's secret used against another shop.
   RSA certificate verification, not a shared secret. Both need their own work.
 - **Square line items** need a separate Orders API call; not done.
 - No rate limiting and no retailer dashboard yet.
+
+## Retailer dashboard
+
+    node scripts/setup.js dashboard-token <shopId>
+
+Prints a one-time access token and the dashboard URL (`/admin/<shopId>`). Only the
+SHA-256 hash is stored, so a lost token is reissued, not recovered.
+
+The dashboard shows receipts issued and collected over 30 days, the CO2 not printed,
+every till with the URL to encode on its card, the configured providers with their
+webhook URLs, and any device waiting to be mapped — mappable in one click.
+
+Set `SESSION_SECRET` in production. Without it the server generates one per process,
+so everyone is signed out on each restart.

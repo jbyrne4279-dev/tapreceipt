@@ -13,12 +13,25 @@ const sb =
 export const usingSupabase = Boolean(sb);
 
 // In-memory store used when Supabase isn't configured (local dev + tests).
-const mem = { receipts: [], providers: new Map(), tills: new Map() };
+const mem = {
+  receipts: [],
+  providers: new Map(),
+  tills: new Map(),
+  shops: new Map(),
+  unmapped: new Map(),
+};
 
 export function resetMemory() {
   mem.receipts = [];
   mem.providers = new Map();
   mem.tills = new Map();
+  mem.shops = new Map();
+  mem.unmapped = new Map();
+}
+
+/** Test/dev helper: create a shop in memory. */
+export function _setShop(shopId, name, adminTokenHash = null) {
+  mem.shops.set(shopId, { shop_id: shopId, name, admin_token_hash: adminTokenHash });
 }
 
 /** Test/dev helper: configure a provider for a shop in memory. */
@@ -85,13 +98,134 @@ export async function resolveTillId(shopId, provider, deviceRef) {
 /** Remembers a device id we couldn't map, so setup can offer it as a choice. */
 export async function noteUnmappedDevice(shopId, provider, deviceRef) {
   if (!deviceRef) return;
-  if (!sb) return;
+  if (!sb) {
+    const key = `${shopId}:${provider}:${deviceRef}`;
+    const row = mem.unmapped.get(key);
+    mem.unmapped.set(key, {
+      shop_id: shopId,
+      provider,
+      device_ref: deviceRef,
+      seen_count: (row?.seen_count ?? 0) + 1,
+      last_seen: new Date().toISOString(),
+    });
+    return;
+  }
   const { error } = await sb.rpc('note_unmapped_device', {
     p_shop: shopId,
     p_provider: provider,
     p_ref: deviceRef,
   });
   if (error) console.error('noteUnmappedDevice failed', error);
+}
+
+/* ------------------------------------------------------------ dashboard --- */
+
+export async function getShop(shopId) {
+  if (!sb) {
+    const s = mem.shops.get(shopId);
+    return s ? { shopId: s.shop_id, name: s.name, adminTokenHash: s.admin_token_hash } : null;
+  }
+  const { data, error } = await sb
+    .from('shops')
+    .select('shop_id, name, admin_token_hash')
+    .eq('shop_id', shopId)
+    .maybeSingle();
+  if (error) throw error;
+  return data ? { shopId: data.shop_id, name: data.name, adminTokenHash: data.admin_token_hash } : null;
+}
+
+// Receipt pages are read far more often than shop names change.
+const nameCache = new Map();
+
+export async function getShopName(shopId) {
+  const hit = nameCache.get(shopId);
+  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.name;
+  const shop = await getShop(shopId).catch(() => null);
+  const name = shop?.name ?? null;
+  nameCache.set(shopId, { name, at: Date.now() });
+  return name;
+}
+
+export async function listTills(shopId) {
+  if (!sb) {
+    return [...new Set([...mem.tills.entries()]
+      .filter(([k]) => k.startsWith(`${shopId}:`))
+      .map(([, v]) => v))].sort();
+  }
+  const { data, error } = await sb.from('till_mappings').select('till_id').eq('shop_id', shopId);
+  if (error) throw error;
+  return [...new Set(data.map((r) => r.till_id))].sort();
+}
+
+export async function listUnmappedDevices(shopId) {
+  if (!sb) {
+    return [...mem.unmapped.values()].filter((d) => d.shop_id === shopId);
+  }
+  const { data, error } = await sb
+    .from('unmapped_devices')
+    .select('provider, device_ref, seen_count, last_seen')
+    .eq('shop_id', shopId)
+    .order('last_seen', { ascending: false });
+  if (error) throw error;
+  return data;
+}
+
+export async function listShopProviders(shopId) {
+  if (!sb) {
+    return [...mem.providers.entries()]
+      .filter(([k]) => k.startsWith(`${shopId}:`))
+      .map(([k, v]) => ({ provider: k.split(':')[1], enabled: v.enabled }));
+  }
+  const { data, error } = await sb
+    .from('shop_providers')
+    .select('provider, enabled')
+    .eq('shop_id', shopId)
+    .order('provider');
+  if (error) throw error;
+  return data;
+}
+
+/** Receipt counts for the dashboard. */
+export async function getShopStats(shopId) {
+  const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  if (!sb) {
+    const rows = mem.receipts.filter((r) => r.shop_id === shopId && r.created_at >= since);
+    return {
+      count: rows.length,
+      claimed: rows.filter((r) => r.claimed_at).length,
+      totalPence: rows.reduce((a, r) => a + r.amount_pence, 0),
+    };
+  }
+  const { data, error } = await sb
+    .from('receipts')
+    .select('amount_pence, claimed_at')
+    .eq('shop_id', shopId)
+    .gte('created_at', since);
+  if (error) throw error;
+  return {
+    count: data.length,
+    claimed: data.filter((r) => r.claimed_at).length,
+    totalPence: data.reduce((a, r) => a + r.amount_pence, 0),
+  };
+}
+
+export async function addTillMapping(shopId, provider, deviceRef, tillId) {
+  if (!sb) {
+    mem.tills.set(`${shopId}:${provider}:${deviceRef}`, tillId);
+    mem.unmapped.delete(`${shopId}:${provider}:${deviceRef}`);
+    return;
+  }
+  const up = await sb
+    .from('till_mappings')
+    .upsert({ shop_id: shopId, provider, device_ref: deviceRef, till_id: tillId });
+  if (up.error) throw up.error;
+  const del = await sb
+    .from('unmapped_devices')
+    .delete()
+    .eq('shop_id', shopId)
+    .eq('provider', provider)
+    .eq('device_ref', deviceRef);
+  if (del.error) throw del.error;
 }
 
 /** Inserts a receipt. Idempotent on (provider, provider_txn_id). */

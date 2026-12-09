@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import 'dotenv/config';
 import { createClient } from '@supabase/supabase-js';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
 import { listProviders, providers } from '../src/providers/index.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_KEY, PUBLIC_BASE_URL } = process.env;
@@ -99,6 +99,16 @@ const commands = {
     console.log(`  node scripts/setup.js devices ${shopId}\n`);
   },
 
+  async 'dashboard-token'([shopId]) {
+    if (!shopId) die('Usage: dashboard-token <shopId>');
+    const token = randomBytes(24).toString('base64url');
+    const hash = createHash('sha256').update(token, 'utf8').digest('hex');
+    check(await sb.from('shops').update({ admin_token_hash: hash }).eq('shop_id', shopId));
+    console.log(`\nDashboard for ${shopId}:  ${baseUrl}/admin/${shopId}`);
+    console.log(`Access token (shown once):  ${token}\n`);
+    console.log('Only the hash is stored, so a lost token has to be reissued, not recovered.\n');
+  },
+
   async devices([shopId]) {
     if (!shopId) die('Usage: devices <shopId>');
     const { data, error } = await sb
@@ -162,6 +172,7 @@ TapReceipt setup
   node scripts/setup.js shops
   node scripts/setup.js add-shop <shopId> "<name>"
   node scripts/setup.js enable   <shopId> <provider> [secret=... key=value ...]
+  node scripts/setup.js dashboard-token <shopId>
   node scripts/setup.js devices  <shopId>
   node scripts/setup.js map      <shopId> <provider> <deviceRef> <tillId>
   node scripts/setup.js cards    <shopId>
