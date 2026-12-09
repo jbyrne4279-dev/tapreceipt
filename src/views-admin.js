@@ -48,7 +48,23 @@ export const loginPage = (shopId, error) =>
     </div></div>`,
   );
 
-export function dashboardPage({ shop, stats, tills, unmapped, providers, baseUrl, notice }) {
+const timeShort = (iso) =>
+  new Date(iso).toLocaleString('en-GB', {
+    day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London',
+  });
+
+function receiptStatus(r) {
+  if (r.refundedPence > 0) {
+    return r.refundedPence >= r.amountPence
+      ? '<span style="color:#b3261e">Refunded</span>'
+      : '<span style="color:#8a5a00">Part refunded</span>';
+  }
+  return r.claimedAt || r.claimed
+    ? '<span style="color:#43a047">Collected</span>'
+    : '<span class="muted">Not collected</span>';
+}
+
+export function dashboardPage({ shop, stats, tills, unmapped, providers, receipts, baseUrl, notice }) {
   // 11.2bn UK receipts a year produce ~28,000 tonnes of CO2 (Retail Times, 2024),
   // which is ~2.5g per receipt. Shown with its basis so it isn't a magic number.
   const co2Grams = Math.round(stats.count * 2.5);
@@ -107,6 +123,25 @@ export function dashboardPage({ shop, stats, tills, unmapped, providers, baseUrl
      </div>
 
      <div class="card"><h2>Devices waiting to be mapped</h2>${unmappedBlock}</div>
+
+     <div class="card"><h2>Recent receipts</h2>
+       <table><thead><tr><th>When</th><th>Till</th><th>Amount</th><th>Status</th></tr></thead><tbody>
+       ${
+         receipts.length
+           ? receipts
+               .map(
+                 (r) => `<tr>
+                   <td>${esc(timeShort(r.createdAt))}</td>
+                   <td>${esc(r.tillId)}</td>
+                   <td>${money(r.amountPence)}</td>
+                   <td>${receiptStatus(r)}</td>
+                 </tr>`,
+               )
+               .join('')
+           : `<tr><td colspan="4" class="muted">No receipts yet.</td></tr>`
+       }
+       </tbody></table>
+     </div>
 
      <div class="card"><h2>Tills &amp; card URLs</h2>
        <table><thead><tr><th>Till</th><th>Encode this on the card</th></tr></thead><tbody>${tillRows}</tbody></table>

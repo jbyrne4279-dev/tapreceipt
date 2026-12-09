@@ -29,6 +29,22 @@ lines come from the EPOS, not the payment processor. Receipts without lines show
 total only. Stripe carries lines if you put them in `metadata.items`; the `generic`
 format takes them directly.
 
+## Self-service signup
+
+`/` is a landing page and `/signup` creates a shop: it slugs the name into a shop id,
+mints a dashboard token (shown once, only its hash stored), and signs the owner in.
+Rate limited to 5 per hour per IP — per process, so with several instances the
+effective limit multiplies. There is no email verification yet.
+
+## Refunds
+
+Each adapter maps its provider's refund event back to the original payment:
+Stripe `charge.refunded` via `payment_intent`, Square `refund.*` via `payment_id`,
+Adyen `REFUND` via `originalReference`. Partial refunds accumulate and cap at the
+original amount; the receipt then shows "Refunded in full" or the part refunded.
+A refund for a payment TapReceipt never saw is acknowledged rather than erroring,
+since the shop may have installed TapReceipt after that sale.
+
 ## Setup
 
     node scripts/setup.js providers                       # what's supported

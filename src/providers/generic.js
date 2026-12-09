@@ -25,6 +25,12 @@ export const generic = {
   },
 
   parse({ body }) {
+    if (body?.type === 'refund') {
+      const { originalTransactionId, amountPence } = body;
+      if (!originalTransactionId) throw new BadPayload('originalTransactionId required');
+      return { kind: 'refund', originalTxnId: String(originalTransactionId), amountPence };
+    }
+
     const { transactionId, tillId, amountPence, currency = 'GBP', items = [] } = body ?? {};
     if (!transactionId) throw new BadPayload('transactionId required');
     if (!tillId) throw new BadPayload('tillId required');

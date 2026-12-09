@@ -1,5 +1,5 @@
 import express from 'express';
-import { providers, BadPayload, validateNormalised } from './providers/index.js';
+import { providers, BadPayload, validateNormalised, validateRefund } from './providers/index.js';
 import {
   getProviderConfig,
   resolveTillId,
@@ -8,9 +8,11 @@ import {
   claimLatestForTill,
   getReceipt,
   getShopName,
+  markRefunded,
 } from './db.js';
 import { receiptPage, messagePage } from './views.js';
 import { adminRouter } from './admin.js';
+import { signupRouter } from './signup.js';
 
 const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -32,6 +34,7 @@ export function createApp() {
   app.get('/health', (_req, res) => res.json({ ok: true }));
 
   app.use('/admin', adminRouter());
+  app.use('/', signupRouter());
 
   // Payment system -> TapReceipt. One endpoint shape for every provider.
   app.post('/webhook/:provider/:shopId', async (req, res, next) => {
@@ -58,6 +61,14 @@ export function createApp() {
 
       // Acknowledge events we deliberately don't act on, so they aren't retried.
       if (parsed.kind === 'ignore') return ack(res, adapter, { ok: true, ignored: true });
+
+      if (parsed.kind === 'refund') {
+        const rf = validateRefund(parsed);
+        // A refund for a payment we never saw is acknowledged, not an error:
+        // the shop may have installed TapReceipt after that sale.
+        const found = await markRefunded(provider, rf.originalTxnId, rf.amountPence);
+        return ack(res, adapter, { ok: true, refunded: found });
+      }
 
       const n = validateNormalised(parsed);
 

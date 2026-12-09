@@ -34,6 +34,17 @@ export function normaliseItems(raw) {
   return out;
 }
 
+/** Guards a refund before it reaches the database. */
+export function validateRefund(n) {
+  if (!n.originalTxnId || typeof n.originalTxnId !== 'string') {
+    throw new BadPayload('refund missing original transaction id');
+  }
+  if (!Number.isInteger(n.amountPence) || n.amountPence < 0) {
+    throw new BadPayload('refund amount must be a non-negative integer of minor units');
+  }
+  return { originalTxnId: n.originalTxnId.slice(0, 120), amountPence: n.amountPence };
+}
+
 /** Guards every adapter's output before it reaches the database. */
 export function validateNormalised(n) {
   if (!n.providerTxnId || typeof n.providerTxnId !== 'string') throw new BadPayload('missing transaction id');

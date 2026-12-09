@@ -5,6 +5,7 @@ import {
   listTills,
   listUnmappedDevices,
   listShopProviders,
+  listRecentReceipts,
   addTillMapping,
 } from './db.js';
 import {
@@ -57,11 +58,12 @@ export function adminRouter() {
     try {
       const shop = await getShop(req.shopId);
       if (!shop) return res.status(404).send('Not found');
-      const [stats, tills, unmapped, providers] = await Promise.all([
+      const [stats, tills, unmapped, providers, receipts] = await Promise.all([
         getShopStats(req.shopId),
         listTills(req.shopId),
         listUnmappedDevices(req.shopId),
         listShopProviders(req.shopId),
+        listRecentReceipts(req.shopId, 25),
       ]);
       res.set('Cache-Control', 'no-store').send(
         dashboardPage({
@@ -70,6 +72,7 @@ export function adminRouter() {
           tills,
           unmapped,
           providers,
+          receipts,
           baseUrl: baseUrl(),
           notice: req.query.mapped ? `Mapped to ${req.query.mapped}.` : null,
         }),

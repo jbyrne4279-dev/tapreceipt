@@ -55,6 +55,9 @@ const toApi = (r) =>
     items: r.items ?? [],
     createdAt: r.created_at,
     expiresAt: r.expires_at,
+    claimedAt: r.claimed_at ?? null,
+    refundedAt: r.refunded_at ?? null,
+    refundedPence: r.refunded_pence ?? null,
   };
 
 /**
@@ -118,7 +121,92 @@ export async function noteUnmappedDevice(shopId, provider, deviceRef) {
   if (error) console.error('noteUnmappedDevice failed', error);
 }
 
+/**
+ * Records a refund against the original payment. Refund amounts accumulate, so a
+ * second partial refund adds to the first. Returns true if a receipt was found.
+ */
+export async function markRefunded(provider, providerTxnId, refundPence) {
+  if (!sb) {
+    const row = mem.receipts.find(
+      (r) => r.provider === provider && r.provider_txn_id === providerTxnId,
+    );
+    if (!row) return false;
+    row.refunded_pence = Math.min(row.amount_pence, (row.refunded_pence ?? 0) + refundPence);
+    row.refunded_at = new Date().toISOString();
+    return true;
+  }
+  const { data, error } = await sb
+    .from('receipts')
+    .select('id, amount_pence, refunded_pence')
+    .eq('provider', provider)
+    .eq('provider_txn_id', providerTxnId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return false;
+
+  const total = Math.min(data.amount_pence, (data.refunded_pence ?? 0) + refundPence);
+  const up = await sb
+    .from('receipts')
+    .update({ refunded_pence: total, refunded_at: new Date().toISOString() })
+    .eq('id', data.id);
+  if (up.error) throw up.error;
+  return true;
+}
+
 /* ------------------------------------------------------------ dashboard --- */
+
+export async function listRecentReceipts(shopId, limit = 25) {
+  if (!sb) {
+    return mem.receipts
+      .filter((r) => r.shop_id === shopId)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .slice(0, limit)
+      .map(toApi);
+  }
+  const { data, error } = await sb
+    .from('receipts')
+    .select('*')
+    .eq('shop_id', shopId)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  return data.map(toApi);
+}
+
+/** Creates a shop. Returns null if the id is taken. */
+export async function createShop({ shopId, name, email, adminTokenHash, webhookSecret }) {
+  if (!sb) {
+    if (mem.shops.has(shopId)) return null;
+    mem.shops.set(shopId, { shop_id: shopId, name, admin_token_hash: adminTokenHash });
+    return { shopId, name };
+  }
+  const { data, error } = await sb
+    .from('shops')
+    .insert({
+      shop_id: shopId,
+      name,
+      email: email ?? null,
+      webhook_secret: webhookSecret,
+      admin_token_hash: adminTokenHash,
+      created_via: 'signup',
+    })
+    .select('shop_id, name')
+    .single();
+  if (error?.code === '23505') return null; // id already taken
+  if (error) throw error;
+  return { shopId: data.shop_id, name: data.name };
+}
+
+export async function shopIdExists(shopId) {
+  if (!sb) return mem.shops.has(shopId);
+  const { data, error } = await sb
+    .from('shops')
+    .select('shop_id')
+    .eq('shop_id', shopId)
+    .maybeSingle();
+  if (error) throw error;
+  return Boolean(data);
+}
 
 export async function getShop(shopId) {
   if (!sb) {
@@ -247,6 +335,8 @@ export async function insertReceipt(r) {
       items: r.items,
       created_at: new Date(now).toISOString(),
       claimed_at: null,
+      refunded_at: null,
+      refunded_pence: null,
       expires_at: new Date(now + THIRTY_DAYS_MS).toISOString(),
     };
     mem.receipts.push(row);

@@ -32,6 +32,14 @@ export const square = {
 
   parse({ body }) {
     const type = body?.type;
+
+    if (type === 'refund.created' || type === 'refund.updated') {
+      const rf = body?.data?.object?.refund;
+      if (rf?.status !== 'COMPLETED') return { kind: 'ignore' };
+      if (!rf?.payment_id) throw new BadPayload('refund missing payment_id');
+      return { kind: 'refund', originalTxnId: rf.payment_id, amountPence: rf.amount_money?.amount };
+    }
+
     if (type !== 'payment.updated' && type !== 'payment.created') return { kind: 'ignore' };
     const p = body?.data?.object?.payment;
     if (!p?.id) throw new BadPayload('missing data.object.payment.id');

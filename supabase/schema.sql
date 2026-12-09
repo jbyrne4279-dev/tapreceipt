@@ -6,6 +6,8 @@ create table if not exists shops (
   name           text not null,
   webhook_secret text not null,
   admin_token_hash text,
+  email          text,
+  created_via    text not null default 'admin',
   created_at     timestamptz not null default now()
 );
 
@@ -55,12 +57,18 @@ create table if not exists receipts (
   items           jsonb not null default '[]'::jsonb,
   created_at      timestamptz not null default now(),
   claimed_at      timestamptz,
+  refunded_at     timestamptz,
+  refunded_pence  integer,
   expires_at      timestamptz not null default (now() + interval '30 days'),
   unique (provider, provider_txn_id)
 );
 
 create index if not exists receipts_till_idx
   on receipts (shop_id, till_id, created_at desc);
+
+-- Refunds arrive referencing the provider's own id for the original payment.
+create index if not exists receipts_provider_txn_idx
+  on receipts (provider, provider_txn_id);
 
 alter table shops            enable row level security;
 alter table shop_providers   enable row level security;

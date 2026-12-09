@@ -42,6 +42,14 @@ export const stripe = {
   },
 
   parse({ body, config = {} }) {
+    // A refund points back at the PaymentIntent id we stored for the payment.
+    if (body?.type === 'charge.refunded') {
+      const ch = body?.data?.object;
+      const originalTxnId = typeof ch?.payment_intent === 'string' ? ch.payment_intent : null;
+      if (!originalTxnId) throw new BadPayload('refund missing payment_intent');
+      return { kind: 'refund', originalTxnId, amountPence: ch.amount_refunded };
+    }
+
     if (body?.type !== 'payment_intent.succeeded') return { kind: 'ignore' };
     const pi = body?.data?.object;
     if (!pi?.id) throw new BadPayload('missing data.object.id');

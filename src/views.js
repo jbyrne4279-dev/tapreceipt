@@ -21,6 +21,9 @@ const page = (title, body) => `<!doctype html>
   .total td{border:0;font-weight:700;font-size:18px;padding-top:14px}
   .foot{padding:14px 24px 20px;font-size:12px;color:#6b8296}
   .msg{padding:32px 24px;text-align:center}
+  .refund{margin:0 24px 16px;padding:11px 14px;border-radius:9px;background:#fdecea;color:#b3261e;
+          font-size:14px;font-weight:600}
+  .refund.partial{background:#fff6e5;color:#8a5a00}
 </style></head><body><div class="card">${body}</div></body></html>`;
 
 export function receiptPage(r, shopName) {
@@ -31,8 +34,19 @@ export function receiptPage(r, shopName) {
     .map((i) => `<tr><td>${i.qty > 1 ? `${i.qty} × ` : ''}${esc(i.name)}</td><td class="r">${money(i.unitPence * i.qty, r.currency)}</td></tr>`)
     .join('');
   const until = new Date(r.expiresAt).toLocaleDateString('en-GB', { dateStyle: 'medium' });
+
+  // A refunded receipt that still reads like a normal sale is worse than no receipt.
+  let banner = '';
+  if (r.refundedPence > 0) {
+    const full = r.refundedPence >= r.amountPence;
+    banner = full
+      ? `<div class="refund">Refunded in full</div>`
+      : `<div class="refund partial">Partially refunded &mdash; ${money(r.refundedPence, r.currency)} of ${money(r.amountPence, r.currency)}</div>`;
+  }
+
   return page('Your receipt', `
     <div class="head"><h1>${esc(shopName ?? r.shopId)}</h1><p>${esc(when)}</p></div>
+    ${banner}
     <div class="body"><table>${rows}
       <tr class="total"><td>Total</td><td class="r">${money(r.amountPence, r.currency)}</td></tr></table></div>
     <div class="foot">Bookmark this page to keep your receipt. Available until ${esc(until)}.</div>`);

@@ -3,7 +3,7 @@ import { stripe } from './stripe.js';
 import { square } from './square.js';
 import { adyen } from './adyen.js';
 
-export { BadPayload, validateNormalised } from './shared.js';
+export { BadPayload, validateNormalised, validateRefund } from './shared.js';
 
 /**
  * Each adapter implements:

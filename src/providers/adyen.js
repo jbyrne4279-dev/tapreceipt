@@ -63,6 +63,17 @@ export const adyen = {
   parse({ body }) {
     const item = body?.notificationItems?.[0]?.NotificationRequestItem;
     if (!item) throw new BadPayload('missing notificationItems');
+
+    // REFUND carries originalReference: the pspReference of the payment.
+    if (item.eventCode === 'REFUND' && String(item.success) === 'true') {
+      if (!item.originalReference) throw new BadPayload('refund missing originalReference');
+      return {
+        kind: 'refund',
+        originalTxnId: item.originalReference,
+        amountPence: item.amount?.value,
+      };
+    }
+
     if (item.eventCode !== 'AUTHORISATION' || String(item.success) !== 'true') {
       return { kind: 'ignore' };
     }
