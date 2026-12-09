@@ -54,7 +54,7 @@ test('a full refund is shown on the receipt', async () => {
   assert.equal((await r.json()).refunded, true);
 
   const html = await receiptHtmlFor();
-  assert.match(html, /Refunded in full/);
+  assert.match(html, /REFUNDED IN FULL/);
 });
 
 test('a partial refund shows the amount refunded', async () => {
@@ -63,8 +63,8 @@ test('a partial refund shows the amount refunded', async () => {
   await postGeneric({ type: 'refund', originalTransactionId: 'p2', amountPence: 250 });
 
   const html = await receiptHtmlFor();
-  assert.match(html, /Partially refunded/);
-  assert.match(html, /£2\.50 of £10\.00/);
+  assert.match(html, /PART REFUNDED/);
+  assert.match(html, /£2\.50 OF £10\.00/);
 });
 
 test('two partial refunds accumulate and cap at the original amount', async () => {
@@ -74,7 +74,7 @@ test('two partial refunds accumulate and cap at the original amount', async () =
   await postGeneric({ type: 'refund', originalTransactionId: 'p3', amountPence: 900 });
 
   const html = await receiptHtmlFor();
-  assert.match(html, /Refunded in full/); // capped, not £15.00 of £10.00
+  assert.match(html, /REFUNDED IN FULL/); // capped, not £15.00 of £10.00
 });
 
 test('a refund for an unknown payment is acknowledged, not an error', async () => {
@@ -96,7 +96,7 @@ test('an unsigned refund is rejected', async () => {
   assert.equal(res.status, 401);
 
   const html = await receiptHtmlFor();
-  assert.doesNotMatch(html, /Refunded/);
+  assert.doesNotMatch(html, /REFUNDED/);
 });
 
 test('stripe charge.refunded maps back to its payment intent', async () => {
@@ -125,7 +125,7 @@ test('stripe charge.refunded maps back to its payment intent', async () => {
     data: { object: { id: 'ch_1', payment_intent: 'pi_9', amount_refunded: 800 } },
   });
   assert.equal((await r.json()).refunded, true);
-  assert.match(await receiptHtmlFor(), /Refunded in full/);
+  assert.match(await receiptHtmlFor(), /REFUNDED IN FULL/);
 });
 
 test('adyen REFUND maps back via originalReference', async () => {
@@ -160,7 +160,7 @@ test('adyen REFUND maps back via originalReference', async () => {
   await send(payment);
   await send({ ...payment, pspReference: 'PSP-2', originalReference: 'PSP-1', eventCode: 'REFUND' });
 
-  assert.match(await receiptHtmlFor(), /Refunded in full/);
+  assert.match(await receiptHtmlFor(), /REFUNDED IN FULL/);
 });
 
 /* -------------------------------------------------------- dashboard --- */

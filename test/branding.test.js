@@ -125,7 +125,7 @@ test('branding saves and appears on the customer receipt', async () => {
   assert.match(html, /GB123456789/);
   assert.match(html, /10% off your next visit/);
   assert.match(html, /Returns within 28 days/);
-  assert.match(html, /Thanks for shopping with us/);
+  assert.match(html, /THANKS FOR SHOPPING WITH US/); // till receipts shout the thank-you
 });
 
 test('a bad field is rejected and the other values are not lost', async () => {
@@ -144,7 +144,9 @@ test('script tags in branding text cannot execute on the receipt', async () => {
   const html = await customerReceipt();
   assert.ok(!html.includes('<script>alert(1)'));
   assert.ok(!html.includes('<img src=x onerror'));
-  assert.match(html, /&lt;script&gt;/);
+  // Uppercased for the till look, but escaped first: &LT; would still decode.
+  assert.match(html, /&lt;SCRIPT&gt;/);
+  assert.ok(!html.includes('&LT;'), 'entities must not be uppercased');
 });
 
 test('a quote in a logo URL cannot break out of the src attribute', async () => {

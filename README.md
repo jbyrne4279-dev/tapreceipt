@@ -86,6 +86,17 @@ Shops sign in at `/admin/<shopId>` and manage everything themselves:
   returns policy and thank-you message, with a live preview of a sample sale.
 - **Settings** — the receipt collection window.
 
+### Receipt layout
+
+Receipts use the classic till layout: centred logo and shop name, centred address, phone, date
+and VAT number, then `QTY DESCRIPTION / AMOUNT` columns, `BALANCE DUE`, item count, receipt code
+and a centred thank-you. The saved image mirrors it, drawn on a canvas in the same monospace
+grid.
+
+One trap worth recording: the thank-you line is shouted, and `esc(text).toUpperCase()` turns
+`&lt;` into `&LT;`, which HTML5 still decodes as `<` — defeating the escaping entirely. Uppercase
+the raw text first, then escape. There is a test asserting no `&LT;` reaches the page.
+
 ### Receipt codes
 
 Every receipt carries a short code such as `K7F2-9QX4`, printed on the receipt and searchable in
