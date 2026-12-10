@@ -1,4 +1,4 @@
-import { esc, money, BASE_CSS, hIcon, tile } from './ui.js';
+import { esc, money, BASE_CSS, hIcon, tile, cardUrl } from './ui.js';
 
 const shell = (title, body) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -61,7 +61,8 @@ function receiptStatus(r) {
     : '<span class="muted">Not collected</span>';
 }
 
-export function dashboardPage({ shop, stats, tills, unmapped, providers, receipts, blocks, quietHours, billing, daily = [], baseUrl, notice }) {
+export function dashboardPage({ shop, stats, tills, unmapped, providers, receipts, blocks, quietHours, billing, collisions = [], cards = [], daily = [], baseUrl, notice }) {
+  const cardByTill = new Map(cards.map((c) => [c.till_id, c]));
   // 11.2bn UK receipts a year produce ~28,000 tonnes of CO2 (Retail Times, 2024),
   // which is ~2.5g per receipt. Shown with its basis so it isn't a magic number.
   const co2Grams = Math.round(stats.count * 2.5);
@@ -71,7 +72,9 @@ export function dashboardPage({ shop, stats, tills, unmapped, providers, receipt
     ? tills
         .map(
           (t) =>
-            `<tr><td><strong>${esc(t)}</strong></td><td><code>${esc(baseUrl)}/r/${esc(shop.shopId)}/${esc(t)}</code></td></tr>`,
+            `<tr><td><strong>${esc(t)}</strong></td><td><code>${esc(
+              cardUrl(baseUrl, shop.shopId, t, cardByTill.get(t)),
+            )}</code></td></tr>`,
         )
         .join('')
     : `<tr><td colspan="2" class="muted">No tills yet. Take a test payment and map the device below.</td></tr>`;
@@ -165,6 +168,21 @@ export function dashboardPage({ shop, stats, tills, unmapped, providers, receipt
             </div>`
          : ''
      }
+
+     ${collisions.length
+       ? `<div class="card acc-red">
+            <h2>${hIcon('shield')}Tills are crossed</h2>
+            <p class="muted" style="margin-top:0">Two terminals are filing sales on the same till at
+            the same time, so shoppers there are getting each other's receipts. Give each terminal
+            its own till under NFC cards, then encode a card for the new till.</p>
+            <table><thead><tr><th>Till</th><th>Terminals</th><th>Seen</th></tr></thead><tbody>
+            ${collisions.map((c) => `<tr>
+              <td><strong>${esc(c.till_id)}</strong></td>
+              <td><code>${esc(c.device_a)}</code> and <code>${esc(c.device_b)}</code></td>
+              <td>${esc(c.seen_count)}&times;</td></tr>`).join('')}
+            </tbody></table>
+          </div>`
+       : ''}
 
      <div class="card acc-amber"><h2>${hIcon('plug')}Devices waiting to be mapped</h2>${unmappedBlock}</div>
 

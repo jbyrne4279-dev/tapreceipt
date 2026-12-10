@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, randomBytes } from 'node:crypto';
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -38,6 +38,8 @@ const mem = {
   audit: [],
   recovery: new Map(),
   styles: new Map(),
+  cards: new Map(),
+  collisions: new Map(),
 };
 
 export function resetMemory() {
@@ -54,6 +56,8 @@ export function resetMemory() {
   mem.shops = new Map();
   mem.unmapped = new Map();
   mem.blocks = new Map();
+  mem.cards = new Map();
+  mem.collisions = new Map();
 }
 
 /** Test/dev helper: create a shop in memory. */
@@ -415,6 +419,7 @@ export async function insertReceipt(r) {
       till_id: r.tillId,
       provider: r.provider,
       provider_txn_id: r.providerTxnId,
+      device_ref: r.deviceRef ?? null,
       amount_pence: r.amountPence,
       currency: r.currency,
       items: r.items,
@@ -1070,4 +1075,182 @@ export async function dailyReceiptCounts(shopId, days = 14) {
     out.push({ date: key, count: counts.get(key) ?? 0 });
   }
   return out;
+}
+
+/* ------------------------------------------------------- till cards --- */
+
+/**
+ * One live card per till.
+ *
+ * The rule is enforced by a partial unique index, not by checking first and
+ * inserting after: two people mapping tills at once would both pass the check.
+ * Revoked cards keep their rows so that a tap on a replaced card can be told
+ * apart from a tap on a card that never existed.
+ */
+export async function issueCard(shopId, tillId, label = null) {
+  const cardId = randomBytes(9).toString('base64url'); // 12 chars, URL-safe
+  if (!sb) {
+    const live = [...mem.cards.values()].find(
+      (c) => c.shop_id === shopId && c.till_id === tillId && !c.revoked_at,
+    );
+    if (live) return { card: live, alreadyIssued: true };
+    const card = {
+      shop_id: shopId, till_id: tillId, card_id: cardId, label,
+      issued_at: new Date().toISOString(), revoked_at: null,
+    };
+    mem.cards.set(`${shopId}:${cardId}`, card);
+    return { card, alreadyIssued: false };
+  }
+  const { data, error } = await sb
+    .from('till_cards')
+    .insert({ shop_id: shopId, till_id: tillId, card_id: cardId, label })
+    .select()
+    .maybeSingle();
+  if (error) {
+    // 23505 is the partial unique index refusing a second live card.
+    if (error.code === '23505') {
+      const existing = await getLiveCard(shopId, tillId);
+      return { card: existing, alreadyIssued: true };
+    }
+    throw error;
+  }
+  return { card: data, alreadyIssued: false };
+}
+
+export async function getLiveCard(shopId, tillId) {
+  if (!sb) {
+    return [...mem.cards.values()].find(
+      (c) => c.shop_id === shopId && c.till_id === tillId && !c.revoked_at,
+    ) ?? null;
+  }
+  const { data, error } = await sb
+    .from('till_cards').select('*')
+    .eq('shop_id', shopId).eq('till_id', tillId).is('revoked_at', null).maybeSingle();
+  if (error) throw error;
+  return data ?? null;
+}
+
+/** Looks a card up by id. Returns the row even when revoked, so the tap route
+ *  can say "replaced" rather than "not recognised". */
+export async function getCard(shopId, cardId) {
+  if (!sb) return mem.cards.get(`${shopId}:${cardId}`) ?? null;
+  const { data, error } = await sb
+    .from('till_cards').select('*')
+    .eq('shop_id', shopId).eq('card_id', cardId).maybeSingle();
+  if (error) throw error;
+  return data ?? null;
+}
+
+export async function listCards(shopId) {
+  if (!sb) {
+    return [...mem.cards.values()].filter((c) => c.shop_id === shopId && !c.revoked_at)
+      .sort((a, b) => a.till_id.localeCompare(b.till_id));
+  }
+  const { data, error } = await sb
+    .from('till_cards').select('*')
+    .eq('shop_id', shopId).is('revoked_at', null).order('till_id');
+  if (error) throw error;
+  return data;
+}
+
+export async function revokeCard(shopId, cardId) {
+  const at = new Date().toISOString();
+  if (!sb) {
+    const c = mem.cards.get(`${shopId}:${cardId}`);
+    if (!c || c.revoked_at) return false;
+    c.revoked_at = at;
+    return true;
+  }
+  const { data, error } = await sb
+    .from('till_cards').update({ revoked_at: at })
+    .eq('shop_id', shopId).eq('card_id', cardId).is('revoked_at', null)
+    .select().maybeSingle();
+  if (error) throw error;
+  return Boolean(data);
+}
+
+/* ---------------------------------------------- crossed-till checks --- */
+
+/** Terminals already mapped to this till, so the UI can warn before adding another. */
+export async function terminalsForTill(shopId, tillId) {
+  if (!sb) {
+    return [...mem.tills.entries()]
+      .filter(([k, v]) => k.startsWith(`${shopId}:`) && v === tillId)
+      .map(([k]) => {
+        const [, provider, ...rest] = k.split(':');
+        return { provider, deviceRef: rest.join(':') };
+      });
+  }
+  const { data, error } = await sb
+    .from('till_mappings').select('provider, device_ref')
+    .eq('shop_id', shopId).eq('till_id', tillId);
+  if (error) throw error;
+  return data.map((r) => ({ provider: r.provider, deviceRef: r.device_ref }));
+}
+
+/**
+ * True when another terminal has filed an unclaimed receipt on this till
+ * within the claim window — the configuration actually misbehaving, as opposed
+ * to merely looking odd. Two terminals on one till where only one is ever in
+ * use is harmless and is not reported.
+ */
+export async function detectCollision(shopId, tillId, deviceRef, windowSeconds) {
+  if (!deviceRef) return null;
+  const cutoff = new Date(Date.now() - windowSeconds * 1000).toISOString();
+  let other = null;
+  if (!sb) {
+    const row = mem.receipts.find(
+      (x) => x.shop_id === shopId && x.till_id === tillId && !x.claimed_at
+        && x.device_ref && x.device_ref !== deviceRef && x.created_at > cutoff,
+    );
+    other = row?.device_ref ?? null;
+  } else {
+    const { data, error } = await sb
+      .from('receipts').select('device_ref')
+      .eq('shop_id', shopId).eq('till_id', tillId).is('claimed_at', null)
+      .gt('created_at', cutoff).neq('device_ref', deviceRef).limit(1);
+    if (error) throw error;
+    other = data?.[0]?.device_ref ?? null;
+  }
+  if (!other) return null;
+  await noteCollision(shopId, tillId, other, deviceRef);
+  return { tillId, deviceA: other, deviceB: deviceRef };
+}
+
+async function noteCollision(shopId, tillId, deviceA, deviceB) {
+  const now = new Date().toISOString();
+  if (!sb) {
+    const key = `${shopId}:${tillId}`;
+    const row = mem.collisions.get(key);
+    mem.collisions.set(key, row
+      ? { ...row, seen_count: row.seen_count + 1, last_seen: now }
+      : { shop_id: shopId, till_id: tillId, device_a: deviceA, device_b: deviceB,
+          seen_count: 1, last_seen: now });
+    return;
+  }
+  const { data } = await sb.from('till_collisions').select('seen_count')
+    .eq('shop_id', shopId).eq('till_id', tillId).maybeSingle();
+  const { error } = await sb.from('till_collisions').upsert({
+    shop_id: shopId, till_id: tillId, device_a: deviceA, device_b: deviceB,
+    seen_count: (data?.seen_count ?? 0) + 1, last_seen: now,
+  });
+  if (error) console.error('noteCollision failed', error);
+}
+
+export async function listCollisions(shopId) {
+  if (!sb) {
+    return [...mem.collisions.values()].filter((c) => c.shop_id === shopId);
+  }
+  const { data, error } = await sb
+    .from('till_collisions').select('*').eq('shop_id', shopId).order('last_seen', { ascending: false });
+  if (error) throw error;
+  return data;
+}
+
+export async function clearCollision(shopId, tillId) {
+  if (!sb) return mem.collisions.delete(`${shopId}:${tillId}`);
+  const { error } = await sb.from('till_collisions').delete()
+    .eq('shop_id', shopId).eq('till_id', tillId);
+  if (error) throw error;
+  return true;
 }

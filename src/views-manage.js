@@ -1,7 +1,7 @@
 import QRCode from 'qrcode';
 import { headerLinesOf } from './branding.js';
 
-import { esc, BASE_CSS, hIcon } from './ui.js';
+import { esc, BASE_CSS, hIcon, cardUrl } from './ui.js';
 
 export const page = (title, shopId, active, body) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -121,15 +121,25 @@ export function connectionsPage({ shop, configured, catalogue, baseUrl, notice, 
 
 /* ----------------------------------------------------------- cards --- */
 
-export async function cardsPage({ shop, mappings, unmapped, baseUrl, notice, error }) {
+export async function cardsPage({ shop, mappings, unmapped, cards = [], baseUrl, notice, error }) {
   const tills = [...new Set(mappings.map((m) => m.till_id))].sort();
+  const byTill = new Map(cards.map((c) => [c.till_id, c]));
 
+  // One card per till, and the URL carries that card's own id — so replacing a
+  // card stops the old one working instead of leaving two live for one till.
   const qrs = await Promise.all(
     tills.map(async (t) => {
-      const url = `${baseUrl}/r/${shop.shopId}/${t}`;
+      const card = byTill.get(t);
+      const url = cardUrl(baseUrl, shop.shopId, t, card);
       const svg = await QRCode.toString(url, { type: 'svg', margin: 1, width: 150 });
+      const action = `/admin/${encodeURIComponent(shop.shopId)}/cards/replace`;
       return `<div class="nfc"><div class="till">${esc(t)}</div>${svg}
-                <div class="url">${esc(url)}</div></div>`;
+                <div class="url">${esc(url)}</div>
+                <form method="post" action="${action}" style="margin-top:10px"
+                      onsubmit="return confirm('Issue a new card for ${esc(t)}? The card currently on that till will stop working as soon as the new one is encoded.')">
+                  <input type="hidden" name="tillId" value="${esc(t)}">
+                  <button class="ghost" type="submit" style="font-size:13px;padding:6px 12px">Replace card</button>
+                </form></div>`;
     }),
   );
 
@@ -758,4 +768,38 @@ ${BASE_CSS}
   .wrap{max-width:520px;margin:0 auto;padding:12vh 16px}
   .hint{color:var(--ink-mute);font-size:13.5px}
 </style></head><body><div class="wrap">${body}</div></body></html>`;
+}
+
+/** Shown when a till already has a terminal and another is being added. */
+export function mapConfirmPage({ shopId, provider, deviceRef, tillId, existing }) {
+  const list = existing
+    .map((e) => `<li><code>${esc(e.deviceRef)}</code> <span class="muted">(${esc(e.provider)})</span></li>`)
+    .join('');
+  return page('Confirm till mapping', shopId, 'cards',
+    `<div class="card acc-amber">
+       <h2>${hIcon('bolt')}${esc(tillId)} already has a terminal</h2>
+       <p class="hint">Already linked to <strong>${esc(tillId)}</strong>:</p>
+       <ul style="margin:0 0 16px;font-size:14px">${list}</ul>
+       <p class="hint">If both terminals take payments at the same time, shoppers at this till will
+       get each other's receipts — each tap hands over the newest unclaimed sale, and two
+       interleaved queues get swapped. That is fine only if one of these terminals is a spare
+       that is never used alongside the other.</p>
+       <form method="post" action="/admin/${encodeURIComponent(shopId)}/map" class="row">
+         <input type="hidden" name="provider" value="${esc(provider)}">
+         <input type="hidden" name="deviceRef" value="${esc(deviceRef)}">
+         <input type="hidden" name="tillId" value="${esc(tillId)}">
+         <input type="hidden" name="confirm" value="yes">
+         <button type="submit" class="danger">Link it anyway</button>
+         <a href="/admin/${encodeURIComponent(shopId)}/cards"><button type="button" class="ghost">Cancel</button></a>
+       </form>
+     </div>
+     <div class="card acc-blue">
+       <h2>${hIcon('card')}Use a different till instead</h2>
+       <form method="post" action="/admin/${encodeURIComponent(shopId)}/map" class="row">
+         <input type="hidden" name="provider" value="${esc(provider)}">
+         <input type="hidden" name="deviceRef" value="${esc(deviceRef)}">
+         <input name="tillId" placeholder="till2" required pattern="[A-Za-z0-9_-]{1,60}" style="width:140px">
+         <button type="submit">Link to this till</button>
+       </form>
+     </div>`);
 }

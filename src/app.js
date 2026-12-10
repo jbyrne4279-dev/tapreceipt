@@ -4,6 +4,8 @@ import {
   getProviderConfig,
   resolveTillId,
   noteUnmappedDevice,
+  getCard,
+  detectCollision,
   insertReceipt,
   claimLatestForTill,
   getReceipt,
@@ -21,6 +23,7 @@ import { adminRouter } from './admin.js';
 import { signupRouter } from './signup.js';
 
 const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
+const CARD_ID_RE = /^[A-Za-z0-9_-]{8,32}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function createApp() {
@@ -126,11 +129,26 @@ export function createApp() {
         shopId,
         tillId,
         provider,
+        deviceRef: parsed.tillRefIsTillId ? null : n.tillRef,
         providerTxnId: n.providerTxnId,
         amountPence: n.amountPence,
         currency: n.currency,
         items: n.items,
       });
+
+      // Two terminals filing unclaimed receipts on one till inside the claim
+      // window means shoppers are about to get each other's receipts. Record it
+      // for the dashboard; never fail the webhook over it, or the provider will
+      // retry a payment we have already stored.
+      if (!duplicate) {
+        try {
+          await detectCollision(shopId, tillId, parsed.tillRefIsTillId ? null : n.tillRef,
+            await getClaimWindowSeconds(shopId));
+        } catch (e) {
+          console.error('collision check failed', e);
+        }
+      }
+
       return ack(res, adapter, { ok: true, duplicate, id: receipt?.id }, duplicate ? 200 : 201);
     } catch (e) {
       if (e instanceof BadPayload) return res.status(400).json({ error: e.message });
@@ -141,15 +159,34 @@ export function createApp() {
   // The URL encoded on each NFC card. Customer taps -> lands here.
   // This URL is public by design, so it carries both a blunt rate limit and a
   // guard that backs off sources which keep missing (see claimguard.js).
-  app.get(
-    '/r/:shopId/:tillId',
-    // Generous: a whole shop can sit behind one NAT address on the shop WiFi.
-    rateLimit({ windowMs: 60_000, max: 40, key: (req) => `tap:${req.ip}` }),
+  const tapHandler = 
     async (req, res, next) => {
       try {
-        const { shopId, tillId } = req.params;
+        const { shopId, cardId } = req.params;
+        let { tillId } = req.params;
         if (!ID_RE.test(shopId) || !ID_RE.test(tillId)) {
           return res.status(404).send(messagePage('Not found', 'This card is not recognised.'));
+        }
+
+        // Newer cards carry their own id. An id that was issued for a different
+        // till, or that has been replaced, is refused rather than quietly
+        // serving whatever is waiting at the till named in the URL.
+        if (cardId !== undefined) {
+          const card = CARD_ID_RE.test(cardId) ? await getCard(shopId, cardId) : null;
+          if (!card || card.till_id !== tillId) {
+            return res.status(404).set('Cache-Control', 'no-store').send(
+              messagePage('Not found', 'This card is not recognised.'),
+            );
+          }
+          if (card.revoked_at) {
+            return res.status(410).set('Cache-Control', 'no-store').send(
+              messagePage(
+                'This card has been replaced',
+                'It is no longer in use at this till. Please ask the cashier for the current card.',
+              ),
+            );
+          }
+          tillId = card.till_id;
         }
 
         const gate = checkClaim(req.ip, shopId, tillId);
@@ -186,8 +223,13 @@ export function createApp() {
       } catch (e) {
         next(e);
       }
-    },
-  );
+    };
+
+  // Generous: a whole shop can sit behind one NAT address on the shop WiFi.
+  const tapLimit = rateLimit({ windowMs: 60_000, max: 40, key: (req) => `tap:${req.ip}` });
+  // The two-segment form is what cards encoded before card ids carry.
+  app.get('/r/:shopId/:tillId', tapLimit, tapHandler);
+  app.get('/r/:shopId/:tillId/:cardId', tapLimit, tapHandler);
 
   // Permanent, unguessable receipt URL (valid for 30 days).
   app.get('/receipt/:id', async (req, res, next) => {

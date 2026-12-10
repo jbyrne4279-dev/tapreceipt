@@ -3,6 +3,12 @@ import {
   getShop,
   getShopStats,
   listTills,
+  terminalsForTill,
+  issueCard,
+  listCards,
+  getLiveCard,
+  revokeCard,
+  listCollisions,
   listUnmappedDevices,
   listShopProviders,
   listRecentReceipts,
@@ -45,6 +51,7 @@ import { providers, listProviders } from './providers/index.js';
 import {
   connectionsPage,
   cardsPage,
+  mapConfirmPage,
   settingsPage,
   receiptsListPage,
   receiptDetailPage,
@@ -224,6 +231,10 @@ export function adminRouter() {
         listRecentReceipts(req.shopId, 25),
         listClaimBlocks(req.shopId),
       ]);
+      const collisions = await listCollisions(req.shopId);
+      // Same source as the NFC cards page, so the two can't show different URLs.
+      for (const t of tills) await issueCard(req.shopId, t);
+      const cards = await listCards(req.shopId);
       const quietHours = await hoursSinceLastReceipt(req.shopId);
       const daily = await dailyReceiptCounts(req.shopId, 14);
       const billing = subscriptionNotice(subscriptionState(await getSubscription(req.shopId)));
@@ -231,6 +242,8 @@ export function adminRouter() {
         dashboardPage({
           shop,
           stats,
+          collisions,
+          cards,
           tills,
           unmapped,
           providers,
@@ -254,8 +267,28 @@ export function adminRouter() {
       if (!provider || !deviceRef || !ID_RE.test(String(tillId ?? ''))) {
         return res.status(400).send('Invalid till id.');
       }
-      await addTillMapping(req.shopId, String(provider), String(deviceRef), String(tillId));
-      await audit(req.shopId, req.actor, 'mapped till', { provider, deviceRef, tillId });
+      const till = String(tillId);
+      const device = String(deviceRef);
+
+      // A second terminal on one till crosses two queues of shoppers. Allowed,
+      // because a spare reader is legitimate, but never silently.
+      const existing = (await terminalsForTill(req.shopId, till))
+        .filter((e) => !(e.provider === String(provider) && e.deviceRef === device));
+      if (existing.length && String(req.body?.confirm ?? '') !== 'yes') {
+        return res.set('Cache-Control', 'no-store').send(
+          mapConfirmPage({
+            shopId: req.shopId, provider: String(provider), deviceRef: device,
+            tillId: till, existing,
+          }),
+        );
+      }
+
+      await addTillMapping(req.shopId, String(provider), device, till);
+      await issueCard(req.shopId, till);
+      await audit(req.shopId, req.actor, 'mapped till', {
+        provider, deviceRef: device, tillId: till,
+        ...(existing.length ? { alongsideExisting: existing.length } : {}),
+      });
       res.redirect(
         302,
         `/admin/${encodeURIComponent(req.shopId)}?mapped=${encodeURIComponent(tillId)}`,
@@ -649,14 +682,39 @@ export function adminRouter() {
         listTillMappings(req.shopId),
         listUnmappedDevices(req.shopId),
       ]);
+      // Every mapped till gets exactly one card. issueCard is a no-op when the
+      // till already has a live one, so this is safe to run on every view.
+      for (const tillId of [...new Set(mappings.map((m) => m.till_id))]) {
+        await issueCard(req.shopId, tillId);
+      }
+      const cards = await listCards(req.shopId);
       const html = await cardsPage({
         shop,
         mappings,
         unmapped,
+        cards,
         baseUrl: baseUrl(req),
         notice: req.query.ok ? String(req.query.ok).slice(0, 120) : null,
       });
       res.set('Cache-Control', 'no-store').send(html);
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  r.post('/:shopId/cards/replace', requireShopSession, requireActive, async (req, res, next) => {
+    try {
+      const tillId = String(req.body?.tillId ?? '');
+      if (!ID_RE.test(tillId)) return res.status(400).send('Invalid till id.');
+      const current = await getLiveCard(req.shopId, tillId);
+      if (current) await revokeCard(req.shopId, current.card_id);
+      const { card } = await issueCard(req.shopId, tillId);
+      await audit(req.shopId, req.actor, 'replaced card', {
+        tillId, revoked: current?.card_id ?? null, issued: card?.card_id ?? null,
+      });
+      res.redirect(302, `/admin/${encodeURIComponent(req.shopId)}/cards?ok=${encodeURIComponent(
+        `New card issued for ${tillId}. Encode it with the URL below — the old card stops working now.`,
+      )}`);
     } catch (e) {
       next(e);
     }

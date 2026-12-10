@@ -149,3 +149,16 @@ export const tile = (iconName, value, label, tone = 'blue') =>
 /** A section card: accent + heading icon + body. */
 export const card = (accent, iconName, heading, body) =>
   `<div class="card acc-${accent}"><h2>${hIcon(iconName)}${esc(heading)}</h2>${body}</div>`;
+
+/**
+ * The URL to encode on a till's NFC card.
+ *
+ * Built in one place because it is shown on two pages, and a shop encoding the
+ * dashboard's version while the cards page shows another would get a card that
+ * skips the card-id checks — the exact silent mis-encode this is meant to stop.
+ * The two-segment form is only for tills issued before cards carried ids.
+ */
+export const cardUrl = (baseUrl, shopId, tillId, card) =>
+  card?.card_id
+    ? `${baseUrl}/r/${shopId}/${tillId}/${card.card_id}`
+    : `${baseUrl}/r/${shopId}/${tillId}`;
