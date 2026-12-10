@@ -45,6 +45,7 @@ import {
   setProviderEnabled,
   removeShopProvider,
   getClaimWindowSeconds,
+  insertReceipt,
   setClaimWindowSeconds,
 } from './db.js';
 import { providers, listProviders } from './providers/index.js';
@@ -52,6 +53,8 @@ import {
   connectionsPage,
   cardsPage,
   mapConfirmPage,
+  demoTillPage,
+  DEMO_BASKETS,
   settingsPage,
   receiptsListPage,
   receiptDetailPage,
@@ -701,6 +704,71 @@ export function adminRouter() {
         notice: req.query.ok ? String(req.query.ok).slice(0, 120) : null,
       });
       res.set('Cache-Control', 'no-store').send(html);
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  /* ------------------------------------------------------ demo till --- */
+
+  // 404 rather than 403 for a shop without the flag: a real retailer should
+  // never learn this page exists, let alone that it was refused.
+  const requireDemoShop = async (req, res, next) => {
+    try {
+      const shop = await getShop(req.shopId);
+      if (!shop?.demoMode) return res.status(404).send('Not found');
+      req.demoShop = shop;
+      next();
+    } catch (e) {
+      next(e);
+    }
+  };
+
+  r.get('/:shopId/demo', requireShopSession, requireDemoShop, async (req, res, next) => {
+    try {
+      const [tills, cards] = await Promise.all([listTills(req.shopId), listCards(req.shopId)]);
+      for (const t of tills) await issueCard(req.shopId, t);
+      res.set('Cache-Control', 'no-store').send(demoTillPage({
+        shop: req.demoShop,
+        tills,
+        cards: cards.length ? cards : await listCards(req.shopId),
+        windowSeconds: await getClaimWindowSeconds(req.shopId),
+        baseUrl: baseUrl(req),
+        lastSale: req.query.at
+          ? {
+              tillId: String(req.query.till ?? ''),
+              amountPence: Number(req.query.amount) || 0,
+              at: Number(req.query.at) || Date.now(),
+            }
+          : null,
+      }));
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  r.post('/:shopId/demo/sale', requireShopSession, requireDemoShop, async (req, res, next) => {
+    try {
+      const tillId = String(req.body?.tillId ?? '');
+      const basket = DEMO_BASKETS[Number(req.body?.basket)];
+      if (!ID_RE.test(tillId) || !basket) return res.status(400).send('Pick a till and a basket.');
+
+      const amountPence = basket.items.reduce((a, i) => a + i.unitPence * i.qty, 0);
+      // Stored under its own provider name so a demo sale is never mistaken for
+      // a real one when someone looks at the data later.
+      const { receipt } = await insertReceipt({
+        shopId: req.shopId,
+        tillId,
+        provider: 'demo',
+        deviceRef: null,
+        providerTxnId: `demo_${Date.now()}`,
+        amountPence,
+        currency: 'GBP',
+        items: basket.items,
+      });
+      await audit(req.shopId, req.actor, 'demo sale', { tillId, amountPence, id: receipt?.id });
+      res.redirect(302, `/admin/${encodeURIComponent(req.shopId)}/demo`
+        + `?till=${encodeURIComponent(tillId)}&amount=${amountPence}&at=${Date.now()}`);
     } catch (e) {
       next(e);
     }

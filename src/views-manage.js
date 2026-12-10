@@ -3,7 +3,7 @@ import { headerLinesOf } from './branding.js';
 
 import { esc, BASE_CSS, hIcon, cardUrl } from './ui.js';
 
-export const page = (title, shopId, active, body) => `<!doctype html>
+export const page = (title, shopId, active, body, { demo = false } = {}) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
@@ -32,6 +32,9 @@ ${BASE_CSS}
     <a href="/admin/${encodeURIComponent(shopId)}/cards" class="${active === 'cards' ? 'on' : ''}">NFC cards</a>
     <a href="/admin/${encodeURIComponent(shopId)}/team" class="${active === 'team' ? 'on' : ''}">Team</a>
     <a href="/admin/${encodeURIComponent(shopId)}/settings" class="${active === 'settings' ? 'on' : ''}">Settings</a>
+    ${demo || active === 'demo'
+      ? `<a href="/admin/${encodeURIComponent(shopId)}/demo" class="${active === 'demo' ? 'on' : ''}">Demo till</a>`
+      : ''}
   </nav>
   ${body}
 </div></body></html>`;
@@ -819,4 +822,117 @@ export function mapConfirmPage({ shopId, provider, deviceRef, tillId, existing }
          <button type="submit">Link to this till</button>
        </form>
      </div>`);
+}
+
+/* ----------------------------------------------------- demo till --- */
+
+/** Believable baskets for a demo, so each ring-up is not the same total. */
+export const DEMO_BASKETS = [
+  { label: 'Meal deal', items: [
+    { name: 'Chicken & Bacon Sandwich', unitPence: 325, qty: 1 },
+    { name: 'Walkers Cheese & Onion 32.5g', unitPence: 95, qty: 1 },
+    { name: 'Coca-Cola 500ml', unitPence: 165, qty: 1 } ] },
+  { label: 'Top-up shop', items: [
+    { name: 'Semi Skimmed Milk 2 Pint', unitPence: 135, qty: 1 },
+    { name: 'Hovis Soft White 800g', unitPence: 140, qty: 1 },
+    { name: 'Free Range Eggs 6pk', unitPence: 215, qty: 1 },
+    { name: 'Bananas Loose', unitPence: 85, qty: 1 } ] },
+  { label: 'Big basket', items: [
+    { name: 'Chicken Breast Fillets 650g', unitPence: 549, qty: 1 },
+    { name: 'Cathedral City Mature 350g', unitPence: 400, qty: 1 },
+    { name: 'Lurpak Slightly Salted 250g', unitPence: 275, qty: 1 },
+    { name: 'Andrex Classic Clean 4 Roll', unitPence: 285, qty: 1 },
+    { name: 'Napolina Chopped Tomatoes 400g', unitPence: 95, qty: 2 } ] },
+  { label: 'Just a paper', items: [
+    { name: 'Evening Post', unitPence: 100, qty: 1 } ] },
+];
+
+/**
+ * A till you can ring up from a phone, for showing the product to someone.
+ *
+ * The countdown is the point: a tap only finds a sale inside the claim window,
+ * so the thing most likely to go wrong in a meeting is ringing up, talking for
+ * a minute, then tapping to "no recent receipt". This puts the remaining time
+ * on screen where it can be seen.
+ */
+export function demoTillPage({ shop, tills, windowSeconds, lastSale = null, baseUrl, cards = [] }) {
+  const cardFor = (t) => cards.find((c) => c.till_id === t);
+  const total = (b) => b.items.reduce((a, i) => a + i.unitPence * i.qty, 0);
+  const money = (p) => `£${(p / 100).toFixed(2)}`;
+
+  const tillOptions = tills
+    .map((t) => `<option value="${esc(t)}">${esc(t)}</option>`)
+    .join('');
+
+  return page('Demo till', shop.shopId, 'demo',
+    `${lastSale
+      ? `<div class="card acc-ok" id="live">
+           <h2>${hIcon('receipt')}Rung up on ${esc(lastSale.tillId)}</h2>
+           <p style="font-size:30px;font-weight:700;margin:0 0 4px">${esc(money(lastSale.amountPence))}</p>
+           <p class="muted" style="margin:0 0 14px">Tap the card on ${esc(lastSale.tillId)} now.</p>
+           <div style="background:var(--line);border-radius:999px;height:8px;overflow:hidden">
+             <div id="bar" style="height:100%;width:100%;background:#43a047"></div>
+           </div>
+           <p class="muted" id="left" style="margin:8px 0 0">&nbsp;</p>
+         </div>
+         <script>
+           (function () {
+             var total = ${Number(windowSeconds)} * 1000;
+             var rungAt = ${Number(lastSale.at)};
+             var bar = document.getElementById('bar');
+             var left = document.getElementById('left');
+             function tick() {
+               var remain = Math.max(0, total - (Date.now() - rungAt));
+               bar.style.width = (remain / total * 100) + '%';
+               if (remain > 0) {
+                 left.textContent = Math.ceil(remain / 1000) + 's left to tap';
+                 requestAnimationFrame(tick);
+               } else {
+                 bar.style.background = '#b3261e';
+                 left.textContent = 'Window closed — ring up another.';
+               }
+             }
+             tick();
+           }());
+         </script>`
+      : ''}
+
+     <div class="card acc-blue">
+       <h2>${hIcon('card')}Ring up a sale</h2>
+       <p class="hint">Files a sale on the till you choose, as a real terminal would.
+       You then have ${esc(windowSeconds)} seconds to tap that till's card.</p>
+       <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/demo/sale">
+         <p class="row" style="margin:0 0 14px">
+           <label for="tillId" class="muted">Till</label>
+           <select id="tillId" name="tillId">${tillOptions}</select>
+         </p>
+         ${DEMO_BASKETS.map((b, i) => `
+           <button type="submit" name="basket" value="${i}"
+                   style="display:block;width:100%;text-align:left;margin-bottom:8px;padding:14px 16px">
+             <strong>${esc(b.label)}</strong>
+             <span style="float:right">${esc(money(total(b)))}</span>
+           </button>`).join('')}
+       </form>
+     </div>
+
+     <div class="card acc-amber">
+       <h2>${hIcon('bolt')}Before you present</h2>
+       <ul style="margin:0;padding-left:20px;font-size:14px;line-height:1.7">
+         <li>Sales rung up here are stored as the provider <code>demo</code>, so they
+         can be told apart from real ones afterwards.</li>
+         <li>The claim window is <strong>${esc(windowSeconds)}s</strong>. Raise it under
+         Settings if you want longer to talk between ringing up and tapping.</li>
+         <li>One tap per sale. If someone taps twice, the second gets
+         "no recent receipt" — that is the protection working, and it demonstrates well.</li>
+       </ul>
+     </div>
+
+     <div class="card acc-blue">
+       <h2>${hIcon('card')}What to write on each card</h2>
+       <table><thead><tr><th>Till</th><th>URL</th></tr></thead><tbody>
+       ${tills.map((t) => `<tr><td><strong>${esc(t)}</strong></td>
+         <td><code>${esc(cardUrl(baseUrl, shop.shopId, t, cardFor(t)))}</code></td></tr>`).join('')}
+       </tbody></table>
+     </div>`,
+    { demo: true });
 }

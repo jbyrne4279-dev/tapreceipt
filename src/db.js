@@ -300,15 +300,21 @@ export async function shopIdExists(shopId) {
 export async function getShop(shopId) {
   if (!sb) {
     const s = mem.shops.get(shopId);
-    return s ? { shopId: s.shop_id, name: s.name, adminTokenHash: s.admin_token_hash } : null;
+    return s
+      ? { shopId: s.shop_id, name: s.name, adminTokenHash: s.admin_token_hash,
+          demoMode: Boolean(s.demo_mode) }
+      : null;
   }
   const { data, error } = await sb
     .from('shops')
-    .select('shop_id, name, admin_token_hash')
+    .select('shop_id, name, admin_token_hash, demo_mode')
     .eq('shop_id', shopId)
     .maybeSingle();
   if (error) throw error;
-  return data ? { shopId: data.shop_id, name: data.name, adminTokenHash: data.admin_token_hash } : null;
+  return data
+    ? { shopId: data.shop_id, name: data.name, adminTokenHash: data.admin_token_hash,
+        demoMode: Boolean(data.demo_mode) }
+    : null;
 }
 
 // Receipt pages are read far more often than shop names change.
@@ -1253,4 +1259,10 @@ export async function clearCollision(shopId, tillId) {
     .eq('shop_id', shopId).eq('till_id', tillId);
   if (error) throw error;
   return true;
+}
+
+/** Test-only: opens the demo till for an in-memory shop. */
+export function _setDemoMode(shopId, on = true) {
+  const s = mem.shops.get(shopId);
+  if (s) s.demo_mode = on;
 }

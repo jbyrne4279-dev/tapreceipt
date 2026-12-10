@@ -169,6 +169,16 @@ export function dashboardPage({ shop, stats, tills, unmapped, providers, receipt
          : ''
      }
 
+     ${shop.demoMode
+       ? `<div class="card acc-amber">
+            <h2>${hIcon('bolt')}Demo mode is on for this shop</h2>
+            <p class="muted" style="margin:0 0 12px">Sales can be rung up by hand here, so the
+            figures on this page are not all real takings. Turn it off before this shop belongs
+            to anyone.</p>
+            <a href="/admin/${encodeURIComponent(shop.shopId)}/demo"><button>Open the demo till</button></a>
+          </div>`
+       : ''}
+
      ${collisions.length
        ? `<div class="card acc-red">
             <h2>${hIcon('shield')}Tills are crossed</h2>
