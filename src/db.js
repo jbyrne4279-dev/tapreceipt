@@ -977,11 +977,11 @@ export async function listStyles(shopId) {
     return [...mem.styles.values()]
       .filter((s) => s.shop_id === shopId)
       .sort((a, b) => a.created_at.localeCompare(b.created_at))
-      .map((s) => ({ id: s.id, name: s.name }));
+      .map((s) => ({ id: s.id, name: s.name, branding: s.branding }));
   }
   const { data, error } = await sb
     .from('receipt_styles')
-    .select('id, name')
+    .select('id, name, branding')
     .eq('shop_id', shopId)
     .order('created_at');
   if (error) throw error;

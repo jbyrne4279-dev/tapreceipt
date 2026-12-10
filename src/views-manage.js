@@ -16,6 +16,11 @@ ${BASE_CSS}
   .nfc .till{font-weight:700;font-size:15px;margin-bottom:10px}
   .nfc svg{width:150px;height:150px}
   .nfc .url{font-size:11px;color:var(--ink-mute);word-break:break-all;margin-top:10px}
+  .badge{display:inline-block;font-size:11px;font-weight:600;letter-spacing:.3px;
+         background:var(--purple-tint);color:#5b1578;padding:2px 8px;border-radius:999px;
+         margin-left:7px;vertical-align:1px}
+  tr.inUse td{background:var(--purple-wash)}
+  button[disabled]{opacity:.65;cursor:default}
 </style></head><body><div class="wrap">
   <h1>${esc(title)}</h1>
   <div class="sub">${esc(shopId)} &middot; <a href="/admin/${encodeURIComponent(shopId)}/logout">Sign out</a></div>
@@ -369,7 +374,7 @@ export async function receiptDetailPage({ shop, receipt, baseUrl }) {
 
 /* -------------------------------------------------------- branding --- */
 
-export function brandingPage({ shop, branding, previewHtml, notice, error, hasLogo = false, logoSrc = null, styles = [] }) {
+export function brandingPage({ shop, branding, previewHtml, notice, error, hasLogo = false, logoSrc = null, styles = [], activeStyle = null }) {
   const v = (k) => esc(branding?.[k] ?? '');
   const headerLines = headerLinesOf(branding ?? {});
   return page(
@@ -380,17 +385,23 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
      <div style="display:grid;grid-template-columns:1fr 420px;gap:20px;align-items:start" class="split">
        <div>
          <div class="card acc-purple"><h2>${hIcon('brush')}Saved styles</h2>
-           <p class="hint">Keep more than one look — a everyday one and a Christmas one, say — and
+           <p class="hint">Keep more than one look — an everyday one and a Christmas one, say — and
            switch between them. Applying a style replaces what customers see straight away.</p>
            ${
              styles.length
                ? `<table><tbody>${styles
                    .map(
-                     (st) => `<tr>
-                       <td><strong>${esc(st.name)}</strong></td>
+                     (st) => `<tr${st.id === activeStyle ? ' class="inUse"' : ''}>
+                       <td><strong>${esc(st.name)}</strong>${
+                         st.id === activeStyle
+                           ? ' <span class="badge">In use</span>'
+                           : ''
+                       }</td>
                        <td style="text-align:right">
                          <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/branding/styles/${esc(st.id)}/apply" style="display:inline">
-                           <button type="submit">Use this</button></form>
+                           <button type="submit"${st.id === activeStyle ? ' class="ghost" disabled' : ''}>${
+                             st.id === activeStyle ? 'In use' : 'Use this'
+                           }</button></form>
                          <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/branding/styles/${esc(st.id)}/delete" style="display:inline"
                                onsubmit="return confirm('Delete the style &quot;${esc(st.name)}&quot;?')">
                            <button class="danger" type="submit">Delete</button></form>
@@ -398,6 +409,12 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
                    )
                    .join('')}</tbody></table>`
                : '<p class="muted" style="margin:0">None saved yet. Design one below, then save it with a name.</p>'
+           }
+           ${
+             styles.length && !activeStyle
+               ? `<p class="muted" style="margin:12px 0 0">The design below does not match any saved
+                  style — it has been edited since. Save it with a name to keep it.</p>`
+               : ''
            }
            <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/branding/styles"
                  id="styleForm" class="row" style="margin-top:16px">

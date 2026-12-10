@@ -234,3 +234,28 @@ export function previewLogoDataUrl(raw) {
   if (!parsed) return null;
   return `data:${parsed.contentType};base64,${parsed.base64}`;
 }
+
+/**
+ * A stable string for a branding object, so two can be compared.
+ *
+ * Used to work out which saved style is actually live. Comparing beats storing
+ * "last applied": a stored pointer keeps claiming you are on Christmas after
+ * you have changed the colour, which is worse than showing nothing.
+ *
+ * Empty string, undefined and null all mean "not set" across the form, the
+ * database and older saved styles, so they fold together here.
+ */
+export function brandingFingerprint(b = {}) {
+  const blank = (v) => (v === undefined || v === '' ? null : v);
+  const keys = [...Object.keys(FIELDS), 'logoUrl', 'accentColour', 'vatRate', 'promoUrl'].sort();
+  const flat = keys.map((k) => [k, blank(b?.[k] ?? null)]);
+  // Order matters: the header lines are printed top to bottom as given.
+  const lines = Array.isArray(b?.headerLines) ? b.headerLines.map((l) => String(l ?? '')) : [];
+  return JSON.stringify([flat, lines]);
+}
+
+/** The saved style matching the live branding, or null if it matches none. */
+export function activeStyleId(branding, styles = []) {
+  const live = brandingFingerprint(branding);
+  return styles.find((s) => brandingFingerprint(s.branding) === live)?.id ?? null;
+}

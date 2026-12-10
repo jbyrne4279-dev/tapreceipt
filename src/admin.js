@@ -66,6 +66,7 @@ import {
   parseBrandingForPreview,
   previewLogoDataUrl,
   InvalidBranding,
+  activeStyleId,
 } from './branding.js';
 import { subscriptionState, subscriptionNotice } from './billing.js';
 import { createHash, randomBytes } from 'node:crypto';
@@ -419,6 +420,9 @@ export function adminRouter() {
         hasLogo: Boolean(logo),
         logoSrc: shown.logoUrl ?? null,
         styles,
+        // Computed from the live branding, so it stops claiming a style the
+        // moment any field is edited away from it.
+        activeStyle: activeStyleId(branding, styles),
         previewHtml: receiptPage(SAMPLE, shop.name, shown, { preview: true }),
         notice,
         error,
