@@ -355,7 +355,8 @@ export function adminRouter() {
         shop,
         branding,
         hasLogo: Boolean(logo),
-        previewHtml: receiptPage(SAMPLE, shop.name, shown),
+        logoSrc: shown.logoUrl ?? null,
+        previewHtml: receiptPage(SAMPLE, shop.name, shown, { preview: true }),
         notice,
         error,
       }),
@@ -380,8 +381,11 @@ export function adminRouter() {
         branding = parseBranding(req.body);
       } catch (e) {
         if (e instanceof InvalidBranding) {
-          // Keep what they typed so nothing is lost correcting one field.
-          return renderBranding(req, res, { branding: req.body, error: e.message, status: 400 });
+          // Keep what they typed so nothing is lost correcting one field. A
+          // chosen file cannot be carried back into a file input, so say so
+          // rather than leaving them to wonder where their logo went.
+          const note = req.body?.logoData ? ' Your logo was not saved — choose the file again.' : '';
+          return renderBranding(req, res, { branding: req.body, error: e.message + note, status: 400 });
         }
         throw e;
       }
@@ -402,7 +406,11 @@ export function adminRouter() {
         }
       } catch (e) {
         if (e instanceof InvalidBranding) {
-          return renderBranding(req, res, { branding: req.body, error: e.message, status: 400 });
+          return renderBranding(req, res, {
+            branding: req.body,
+            error: `${e.message} Choose the file again once it is fixed.`,
+            status: 400,
+          });
         }
         throw e;
       }

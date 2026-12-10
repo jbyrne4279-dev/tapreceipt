@@ -232,7 +232,7 @@ const shell = (title, body, accent = '#1a6fa8') => `<!doctype html>
   .toast.on{opacity:1}
 </style></head><body><div class="paper">${body}</div></body></html>`;
 
-export function receiptPage(r, shopName, branding = {}) {
+export function receiptPage(r, shopName, branding = {}, { preview = false } = {}) {
   const accent = branding.accentColour || '#1a6fa8';
   const name = shopName ?? r.shopId;
 
@@ -331,13 +331,17 @@ export function receiptPage(r, shopName, branding = {}) {
      </div>
      <hr class="rule">
      <div class="acts">
-       <button type="button" id="saveBtn">Save as image</button>
-       <button type="button" id="shareBtn" class="alt">Share</button>
+       <button type="button" id="saveBtn"${preview ? ' disabled' : ''}>Save as image</button>
+       <button type="button" id="shareBtn" class="alt"${preview ? ' disabled' : ''}>Share</button>
      </div>
      <div class="saved" id="saved" hidden></div>
      <div class="toast" id="toast"></div>
-     <script type="application/json" id="receiptData">${payload.replace(/</g, '\\u003c')}</script>
-     <script>${RECEIPT_SCRIPT}</script>`,
+     ${
+       preview
+         ? ''
+         : `<script type="application/json" id="receiptData">${payload.replace(/</g, '\\u003c')}</script>
+     <script>${RECEIPT_SCRIPT}</script>`
+     }`,
     accent,
   );
 }

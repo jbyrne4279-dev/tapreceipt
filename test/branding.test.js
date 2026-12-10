@@ -347,3 +347,63 @@ test('an empty search returns nothing rather than everything', async () => {
   assert.deepEqual(await findReceiptsByCode('s1', ''), []);
   assert.deepEqual(await findReceiptsByCode('s1', '   '), []);
 });
+
+/* ------------------------------------------- logo upload regressions --- */
+
+const getPage = (path) => fetch(base + path, { headers: { cookie } });
+
+test('after uploading, the editor shows the logo it stored', async () => {
+  // It used to render an <img> with no src: the upload had worked, but the
+  // drop zone looked empty, so it read as a silent failure.
+  await save({ logoData: `data:image/png;base64,${PNG.toString('base64')}` });
+  const html = await (await getPage('/admin/s1/branding')).text();
+  assert.match(html, /id="logoPreview"[^>]*src="\/logo\/s1\?v=/);
+  assert.match(html, /Logo saved/);
+});
+
+test('with no logo, the editor shows no broken image', async () => {
+  const html = await (await getPage('/admin/s1/branding')).text();
+  assert.doesNotMatch(html, /id="logoPreview"[^>]*src=/);
+  assert.match(html, /display:none/);
+});
+
+test('the preview carries no script, since its iframe is sandboxed', async () => {
+  // A sandboxed iframe without allow-scripts blocked it and logged a console
+  // error on every render. A preview does not need working buttons.
+  const html = await (await getPage('/admin/s1/branding')).text();
+  const srcdoc = html.match(/srcdoc="([^"]*)"/)?.[1] ?? '';
+  assert.ok(srcdoc.length > 100, 'preview should render');
+  assert.ok(!srcdoc.includes('addEventListener'), 'preview must not embed the script');
+  assert.match(srcdoc, /disabled/); // buttons shown, but inert
+});
+
+test('a real receipt still carries the script', async () => {
+  const html = await customerReceipt();
+  assert.match(html, /addEventListener/);
+  assert.doesNotMatch(html, /id="saveBtn" disabled/);
+});
+
+test('an oversized upload answers a browser in HTML, not a JSON blob', async () => {
+  // Express rejects the body before any of our code runs; the generic handler
+  // used to turn that into {"error":"internal error"}, which reads as a crash.
+  const huge = 'x'.repeat(700 * 1024);
+  const res = await fetch(`${base}/admin/s1/branding`, {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/x-www-form-urlencoded', accept: 'text/html' },
+    body: new URLSearchParams({ logoData: huge }),
+    redirect: 'manual',
+  });
+  assert.equal(res.status, 413);
+  const body = await res.text();
+  assert.match(body, /too large/i);
+  assert.ok(!body.startsWith('{'), 'a browser should not be shown raw JSON');
+});
+
+test('a validation failure says the logo has to be chosen again', async () => {
+  const res = await save({
+    accentColour: 'not-a-colour',
+    logoData: `data:image/png;base64,${PNG.toString('base64')}`,
+  });
+  assert.equal(res.status, 400);
+  assert.match(await res.text(), /choose the file again/i);
+});

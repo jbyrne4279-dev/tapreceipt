@@ -385,7 +385,7 @@ export async function receiptDetailPage({ shop, receipt, baseUrl }) {
 
 /* -------------------------------------------------------- branding --- */
 
-export function brandingPage({ shop, branding, previewHtml, notice, error, hasLogo = false }) {
+export function brandingPage({ shop, branding, previewHtml, notice, error, hasLogo = false, logoSrc = null }) {
   const v = (k) => esc(branding?.[k] ?? '');
   return page(
     shop.name,
@@ -402,9 +402,11 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
                   aria-label="Drag a logo here, or click to choose a file"
                   style="border:2px dashed #cfdce6;border-radius:12px;padding:18px;text-align:center;
                          background:#f7fbff;cursor:pointer;margin-bottom:10px">
-               <img id="logoPreview" alt="" style="max-width:150px;max-height:54px;display:${hasLogo || branding?.logoUrl ? 'block' : 'none'};margin:0 auto 10px">
+               <img id="logoPreview" alt=""
+                    ${logoSrc ? `src="${esc(logoSrc)}"` : ''}
+                    style="max-width:150px;max-height:54px;display:${logoSrc ? 'block' : 'none'};margin:0 auto 10px">
                <div id="dropText" class="muted" style="font-size:13.5px">
-                 Drag a logo here, or <span style="color:#1a6fa8;text-decoration:underline">choose a file</span><br>
+                 ${hasLogo ? 'Logo saved. Drag a new one to replace it, or ' : 'Drag a logo here, or '}<span style="color:#1a6fa8;text-decoration:underline">choose a file</span><br>
                  <span style="font-size:12px">PNG, JPEG, GIF or WebP, under 256&nbsp;KB</span>
                </div>
                <input type="file" id="logoFile" accept="image/png,image/jpeg,image/gif,image/webp" hidden>

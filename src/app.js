@@ -218,9 +218,26 @@ export function createApp() {
   });
 
   // eslint-disable-next-line no-unused-vars
-  app.use((err, _req, res, _next) => {
-    console.error(err);
-    res.status(500).json({ error: 'internal error' });
+  app.use((err, req, res, _next) => {
+    // An oversized form post (a big logo) arrives here as a 413. Returning the
+    // JSON error blob to a browser form looks exactly like a crashed page, so
+    // answer in the format the caller asked for.
+    const status = Number(err?.status ?? err?.statusCode) || 500;
+    const tooLarge = err?.type === 'entity.too.large' || status === 413;
+
+    if (status >= 500) console.error(err);
+
+    const wantsHtml = (req.get('accept') ?? '').includes('text/html');
+    const message = tooLarge
+      ? 'That file is too large to upload. Logos must be under 256 KB.'
+      : 'Something went wrong handling that request.';
+
+    if (wantsHtml) {
+      return res.status(tooLarge ? 413 : status).send(
+        messagePage(tooLarge ? 'File too large' : 'Something went wrong', message),
+      );
+    }
+    res.status(tooLarge ? 413 : status).json({ error: tooLarge ? 'payload too large' : 'internal error' });
   });
 
   return app;
