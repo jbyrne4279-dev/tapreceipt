@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { vatFromGross, headerLinesOf } from './branding.js';
+import { vatFromGross, headerLinesOf, labelFor, alignFor } from './branding.js';
 
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -86,9 +86,19 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
     : untilDate.toLocaleDateString('en-GB', { dateStyle: 'medium' });
 
   // Centred header block, as on a till receipt: who, where, when, VAT number.
-  const headerLines = [...headerLinesOf(branding), when]
+  const headerLines = [...headerLinesOf(branding), branding.hideTime ? null : when]
     .concat(branding.vatNumber ? [`VAT No: ${branding.vatNumber}`] : [])
     .filter(Boolean);
+
+  // Alignment is per block, so a shop can left-align its logo and keep the
+  // address centred. `al` yields a style attribute only when it differs from
+  // the built-in, keeping the markup unchanged for a shop that has not
+  // touched any of this.
+  const al = (key) => {
+    const v = alignFor(branding, key);
+    return v === 'center' ? '' : ` style="text-align:${v}"`;
+  };
+  const lbl = (key) => labelFor(branding, key);
 
   // Width is set, not capped. max-width alone only shrinks: a logo narrower
   // than the box would ignore the slider entirely when dragged right, so
@@ -111,11 +121,13 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
                   <td class="r">${money(i.unitPence * i.qty, r.currency)}</td></tr>`,
         )
         .join('')
-    : `<tr><td colspan="3" style="color:#6b8296">Total only — no itemised lines</td></tr>`;
+    : `<tr><td colspan="3" style="color:#6b8296">${esc(lbl('labelNoItems'))}</td></tr>`;
 
   const vat = vatFromGross(r.amountPence, branding.vatRate);
   const vatRow = vat
-    ? `<tr class="vat"><td colspan="2">Includes VAT at ${esc(branding.vatRate)}%</td>
+    ? `<tr class="vat"><td colspan="2">${esc(
+        lbl('labelVat').replace('{rate}', String(branding.vatRate)),
+      )}</td>
        <td class="r">${money(vat, r.currency)}</td></tr>`
     : '';
 
@@ -128,7 +140,7 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
   }
 
   const promo = branding.promoText
-    ? `<div class="promo">${esc(branding.promoText)}${
+    ? `<div class="promo"${al('alignPromo')}>${esc(branding.promoText)}${
         branding.promoUrl
           ? ` <a href="${esc(branding.promoUrl)}" target="_blank" rel="noopener noreferrer">More</a>`
           : ''
@@ -146,6 +158,19 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
     total: r.amountPence,
     vat: vat ? { amount: vat, rate: branding.vatRate } : null,
     footer: branding.footerText ?? null,
+    labels: {
+      itemsCol: lbl('labelItemsCol'),
+      amountCol: lbl('labelAmountCol'),
+      total: lbl('labelTotal'),
+      vat: lbl('labelVat'),
+      itemCount: lbl('labelItemCount'),
+      code: lbl('labelCode'),
+      noItems: lbl('labelNoItems'),
+    },
+    hide: {
+      itemCount: Boolean(branding.hideItemCount),
+      code: Boolean(branding.hideCode),
+    },
     logoScale: Number(branding.logoScale) || null,
     logoUrl:
       typeof branding.logoUrl === 'string' && branding.logoUrl.startsWith('/logo/')
@@ -156,33 +181,42 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
   return shell(
     'Your receipt',
     `<div class="pad mid">
-       ${logo}
-       <p class="shop">${esc(name)}</p>
-       ${headerLines.length ? `<p class="meta">${headerLines.map(esc).join('<br>')}</p>` : ''}
+       ${logo ? `<div${al('alignLogo')}>${logo}</div>` : ''}
+       <p class="shop"${al('alignShopName')}>${esc(name)}</p>
+       ${headerLines.length
+         ? `<p class="meta"${al('alignHeader')}>${headerLines.map(esc).join('<br>')}</p>`
+         : ''}
      </div>
      ${promo}
      <hr class="rule">
      ${banner}
      <div class="pad">
        <table>
-         <thead><tr><th colspan="2">QTY  DESCRIPTION</th><th class="r">AMOUNT</th></tr></thead>
+         <thead><tr><th colspan="2">${esc(lbl('labelItemsCol'))}</th>
+             <th class="r">${esc(lbl('labelAmountCol'))}</th></tr></thead>
          <tbody>
            ${rows}
-           <tr class="balance"><td colspan="2">BALANCE DUE</td>
+           <tr class="balance"><td colspan="2">${esc(lbl('labelTotal'))}</td>
                <td class="r">${money(r.amountPence, r.currency)}</td></tr>
            ${vatRow}
          </tbody>
        </table>
      </div>
      <hr class="rule">
-     <div class="pad mid">
-       <p class="count">Number of items: ${esc(itemCount)}</p>
-       ${r.code ? `<p class="code">Receipt no. ${esc(r.code)}</p>` : ''}
+     <div class="pad mid"${al('alignFooter')}>
+       ${branding.hideItemCount
+         ? ''
+         : `<p class="count">${esc(lbl('labelItemCount'))} ${esc(itemCount)}</p>`}
+       ${r.code && !branding.hideCode
+         ? `<p class="code">${esc(lbl('labelCode'))} ${esc(r.code)}</p>`
+         : ''}
        ${branding.returnsPolicy ? `<p class="note">${esc(branding.returnsPolicy)}</p>` : ''}
        ${branding.footerText ? `<p class="thanks">${esc(branding.footerText.toUpperCase())}</p>` : ''}
-       <p class="note">Bookmark this page to keep your receipt.${
-         until ? `<br>Available until ${esc(until)}.` : ''
-       }</p>
+       ${branding.hideKeep
+         ? ''
+         : `<p class="note">${esc(lbl('labelKeep'))}${
+             until ? `<br>Available until ${esc(until)}.` : ''
+           }</p>`}
      </div>
      <hr class="rule">
      <div class="acts">

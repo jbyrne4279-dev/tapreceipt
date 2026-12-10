@@ -20,7 +20,100 @@ export const FIELDS = {
   promoText: { max: 200, label: 'Offer or message' },
 };
 
+/**
+ * Which blocks can be aligned, and where they sit by default.
+ *
+ * A till receipt is a narrow column, so alignment is the only positioning that
+ * survives every phone width and an 80mm printer. Free x/y positions would
+ * overlap or fall off-screen on a narrow handset.
+ */
+export const ALIGNABLE = {
+  alignLogo:      { label: 'Logo',             default: 'centre' },
+  alignShopName:  { label: 'Shop name',        default: 'centre' },
+  alignHeader:    { label: 'Lines under the name', default: 'centre' },
+  alignPromo:     { label: 'Offer box',        default: 'centre' },
+  alignFooter:    { label: 'Footer',           default: 'centre' },
+};
+
+/**
+ * Every fixed string on a receipt, so a shop can word its own.
+ *
+ * Stored as null when it matches the built-in wording, so a shop that has
+ * never touched these keeps the fingerprint it had before the fields existed
+ * and does not start showing as an edited style.
+ */
+export const LABELS = {
+  labelItemsCol:  { max: 40,  default: 'QTY  DESCRIPTION', label: 'Items column' },
+  labelAmountCol: { max: 24,  default: 'AMOUNT',           label: 'Amount column' },
+  labelTotal:     { max: 40,  default: 'BALANCE DUE',      label: 'Total' },
+  labelVat:       { max: 60,  default: 'Includes VAT at {rate}%', label: 'VAT line',
+                    hint: '{rate} is replaced by your VAT rate' },
+  labelItemCount: { max: 40,  default: 'Number of items:', label: 'Item count' },
+  labelCode:      { max: 40,  default: 'Receipt no.',      label: 'Receipt number' },
+  labelKeep:      { max: 120, default: 'Bookmark this page to keep your receipt.',
+                    label: 'Keep-it line' },
+  labelNoItems:   { max: 60,  default: 'Total only \u2014 no itemised lines',
+                    label: 'When there are no item lines' },
+};
+
+/** Blocks a shop can switch off. All shown unless turned off. */
+export const TOGGLES = {
+  hideItemCount: { label: 'Number of items' },
+  hideCode:      { label: 'Receipt number' },
+  hideKeep:      { label: 'Keep-it line' },
+  hideTime:      { label: 'Date and time' },
+};
+
 export class InvalidBranding extends Error {}
+
+const ALIGNMENTS = new Set(['left', 'centre', 'right']);
+
+/** An alignment, or null when it is the built-in one for that block. */
+export function cleanAlign(raw, key) {
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (!ALIGNMENTS.has(v)) return null;
+  return v === ALIGNABLE[key]?.default ? null : v;
+}
+
+/** A label, or null when it matches the built-in wording. */
+export function cleanLabel(raw, key) {
+  const spec = LABELS[key];
+  if (!spec) return null;
+  const v = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  if (!v || v === spec.default) return null;
+  if (v.length > spec.max) {
+    throw new InvalidBranding(`${spec.label} must be ${spec.max} characters or fewer.`);
+  }
+  return v;
+}
+
+/**
+ * The form shows these as "what to show", so a ticked box means shown and the
+ * stored field is its opposite. An unticked checkbox posts nothing at all,
+ * which is why the form also sends a marker: without it, a post that simply
+ * omits this section would read as "hide everything".
+ */
+export const cleanToggle = (raw) => (raw === '1' || raw === 'on' || raw === true ? null : true);
+
+/** The wording to print for a label, falling back to the built-in. */
+export const labelFor = (branding, key) =>
+  (branding?.[key] ?? '') || LABELS[key].default;
+
+/**
+ * The CSS text-align for a block.
+ *
+ * Only ever one of three fixed strings. cleanAlign already rejects anything
+ * else on the way in, but this value is interpolated straight into a style
+ * attribute, and a stored record that predates that validation — or one
+ * written directly to the database — would otherwise reach the page. Safe by
+ * construction beats safe by upstream habit.
+ */
+export const alignFor = (branding, key) => {
+  const raw = branding?.[key] ?? ALIGNABLE[key]?.default ?? 'centre';
+  if (raw === 'left') return 'left';
+  if (raw === 'right') return 'right';
+  return 'center';
+};
 
 /**
  * Header lines are a free list: a shop might want an address over three lines,
@@ -134,6 +227,7 @@ export function parseBranding(body = {}) {
     logoScale: cleanLogoScale(body.logoScale),
     promoUrl: cleanPromoUrl(body.promoUrl),
     headerLines: parseHeaderLines(body),
+    ...parseLayout(body),
   };
   for (const [key, spec] of Object.entries(FIELDS)) {
     const v = String(body[key] ?? '').trim();
@@ -233,6 +327,7 @@ export function parseBrandingForPreview(body = {}) {
     logoScale: safe(() => cleanLogoScale(body.logoScale), null),
     promoUrl: safe(() => cleanPromoUrl(body.promoUrl), null),
     headerLines: safe(() => parseHeaderLines(body), []),
+    ...safe(() => parseLayout(body), {}),
   };
   for (const [key, spec] of Object.entries(FIELDS)) {
     const v = String(body[key] ?? '').trim();
@@ -266,7 +361,10 @@ export function previewLogoDataUrl(raw) {
  */
 export function brandingFingerprint(b = {}) {
   const blank = (v) => (v === undefined || v === '' ? null : v);
-  const keys = [...Object.keys(FIELDS), 'logoUrl', 'accentColour', 'vatRate', 'logoScale', 'promoUrl'].sort();
+  const keys = [
+    ...Object.keys(FIELDS), 'logoUrl', 'accentColour', 'vatRate', 'logoScale', 'promoUrl',
+    ...LAYOUT_KEYS,
+  ].sort();
   const flat = keys.map((k) => [k, blank(b?.[k] ?? null)]);
   // Order matters: the header lines are printed top to bottom as given.
   const lines = Array.isArray(b?.headerLines) ? b.headerLines.map((l) => String(l ?? '')) : [];
@@ -278,3 +376,20 @@ export function activeStyleId(branding, styles = []) {
   const live = brandingFingerprint(branding);
   return styles.find((s) => brandingFingerprint(s.branding) === live)?.id ?? null;
 }
+
+/** Alignment, labels and toggles, all stored as null when left at the default. */
+export function parseLayout(body = {}) {
+  const out = {};
+  for (const key of Object.keys(ALIGNABLE)) out[key] = cleanAlign(body[key], key);
+  for (const key of Object.keys(LABELS)) out[key] = cleanLabel(body[key], key);
+  // Only read the toggles when the form that owns them was actually submitted.
+  if (body.layoutForm === '1') {
+    for (const key of Object.keys(TOGGLES)) out[key] = cleanToggle(body[`show_${key}`]);
+  }
+  return out;
+}
+
+/** Every stored key, so the fingerprint sees layout changes too. */
+export const LAYOUT_KEYS = [
+  ...Object.keys(ALIGNABLE), ...Object.keys(LABELS), ...Object.keys(TOGGLES),
+];

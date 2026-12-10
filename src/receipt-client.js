@@ -14,6 +14,15 @@
  */
 (function () {
   var d = JSON.parse(document.getElementById('receiptData').textContent);
+
+  // The shop's own wording, with the built-ins as a fallback for a receipt
+  // rendered before these were carried in the payload.
+  var L = Object.assign({
+    itemsCol: 'QTY  DESCRIPTION', amountCol: 'AMOUNT', total: 'BALANCE DUE',
+    vat: 'Includes VAT at {rate}%', itemCount: 'Number of items:',
+    code: 'Receipt no.', noItems: 'Total only \u2014 no itemised lines',
+  }, d.labels || {});
+  var H = d.hide || {};
   var toastEl = document.getElementById('toast');
   var t;
 
@@ -103,8 +112,8 @@
 
     y += 12; rule(y); y += 18;
     x.font = '10px ' + MONO; x.fillStyle = '#90a4ae';
-    x.fillText('QTY  DESCRIPTION', pad, y);
-    x.textAlign = 'right'; x.fillText('AMOUNT', W - pad, y); x.textAlign = 'left';
+    x.fillText(L.itemsCol, pad, y);
+    x.textAlign = 'right'; x.fillText(L.amountCol, W - pad, y); x.textAlign = 'left';
     y += 14;
 
     x.font = '12px ' + MONO;
@@ -121,27 +130,32 @@
       });
     } else {
       x.fillStyle = '#6b8296';
-      x.fillText('Total only — no itemised lines', pad, y);
+      x.fillText(L.noItems, pad, y);
       y += 19;
     }
 
     y += 8; rule(y); y += 24;
     x.fillStyle = '#0a1f3c'; x.font = '700 15px ' + MONO;
-    x.fillText('BALANCE DUE', pad, y);
+    x.fillText(L.total, pad, y);
     x.textAlign = 'right'; x.fillText(money(d.total), W - pad, y); x.textAlign = 'left';
     y += 20;
 
     if (d.vat) {
       x.font = '11px ' + MONO; x.fillStyle = '#6b8296';
-      x.fillText('Includes VAT at ' + d.vat.rate + '%', pad, y);
+      x.fillText(L.vat.replace('{rate}', d.vat.rate), pad, y);
       x.textAlign = 'right'; x.fillText(money(d.vat.amount), W - pad, y); x.textAlign = 'left';
       y += 18;
     }
 
     y += 10; rule(y); y += 20;
-    centre('Number of items: ' + d.itemCount, y, '11px ' + MONO, '#5a7183');
-    y += 20;
-    if (d.code) { centre('Receipt no. ' + d.code, y, '700 12px ' + MONO, '#0a1f3c'); y += 22; }
+    if (!H.itemCount) {
+      centre(L.itemCount + ' ' + d.itemCount, y, '11px ' + MONO, '#5a7183');
+      y += 20;
+    }
+    if (d.code && !H.code) {
+      centre(L.code + ' ' + d.code, y, '700 12px ' + MONO, '#0a1f3c');
+      y += 22;
+    }
     if (d.footer) { centre(d.footer.slice(0, 40).toUpperCase(), y, '700 11px ' + MONO, '#5a7183'); }
     return c;
   }

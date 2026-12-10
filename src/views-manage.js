@@ -2,6 +2,7 @@ import QRCode from 'qrcode';
 import { headerLinesOf } from './branding.js';
 
 import { esc, BASE_CSS, hIcon, cardUrl } from './ui.js';
+import { ALIGNABLE, LABELS, TOGGLES } from './branding.js';
 
 export const page = (title, shopId, active, body, { demo = false } = {}) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -20,6 +21,19 @@ ${BASE_CSS}
          background:var(--purple-tint);color:#5b1578;padding:2px 8px;border-radius:999px;
          margin-left:7px;vertical-align:1px}
   tr.inUse td{background:var(--purple-wash)}
+  .alignRow{display:flex;align-items:center;justify-content:space-between;gap:12px;
+            padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}
+  .alignRow:last-child{border-bottom:0}
+  .seg{display:inline-flex;border:1px solid var(--field);border-radius:8px;overflow:hidden;
+       flex:0 0 auto}
+  .seg label{padding:6px 12px;font-size:13px;cursor:pointer;color:var(--ink-soft);
+             border-left:1px solid var(--field)}
+  .seg label:first-child{border-left:0}
+  .seg label.on{background:var(--blue);color:#fff}
+  .seg input{position:absolute;opacity:0;pointer-events:none}
+  .checkRow{display:block;font-size:14px;text-transform:none;letter-spacing:0;
+            color:var(--ink);margin-bottom:9px;cursor:pointer}
+  .checkRow input{margin-right:8px}
   button[disabled]{opacity:.65;cursor:default}
 </style></head><body><div class="wrap">
   <h1>${esc(title)}</h1>
@@ -494,6 +508,47 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
              </div>
            </div>
 
+           <input type="hidden" name="layoutForm" value="1">
+           <div class="card acc-purple"><h2>${hIcon('brush')}Layout</h2>
+             <p class="hint">Where each block sits. A receipt is a narrow column on a phone, so
+             these are the positions that hold at every screen width.</p>
+             ${Object.entries(ALIGNABLE).map(([key, spec]) => `
+               <div class="alignRow">
+                 <span>${esc(spec.label)}</span>
+                 <span class="seg">
+                   ${['left', 'centre', 'right'].map((v) => {
+                     const on = (branding[key] ?? spec.default) === v;
+                     return `<label class="${on ? 'on' : ''}">
+                       <input type="radio" name="${esc(key)}" value="${v}" ${on ? 'checked' : ''}>
+                       ${v[0].toUpperCase() + v.slice(1)}</label>`;
+                   }).join('')}
+                 </span>
+               </div>`).join('')}
+           </div>
+
+           <div class="card acc-purple"><h2>${hIcon('book')}Wording</h2>
+             <p class="hint">Every fixed phrase on the receipt. Leave one empty to keep the
+             standard wording.</p>
+             ${Object.entries(LABELS).map(([key, spec]) => `
+               <label for="${esc(key)}">${esc(spec.label)}</label>
+               <input id="${esc(key)}" name="${esc(key)}" maxlength="${spec.max}"
+                      value="${esc(branding[key] ?? '')}" placeholder="${esc(spec.default)}"
+                      style="width:100%;margin-bottom:${spec.hint ? '2px' : '12px'}">
+               ${spec.hint ? `<p class="hint" style="margin:0 0 12px">${esc(spec.hint)}</p>` : ''}
+             `).join('')}
+           </div>
+
+           <div class="card acc-purple"><h2>${hIcon('receipt')}What to show</h2>
+             <p class="hint">Anything switched off here is left off the receipt entirely.</p>
+             ${Object.entries(TOGGLES).map(([key, spec]) => `
+               <label class="checkRow">
+                 <input type="checkbox" name="show_${esc(key)}" value="1"
+                        ${branding[key] ? '' : 'checked'}>
+                 ${esc(spec.label)}</label>`).join('')}
+             <p class="hint" style="margin:14px 0 0">The receipt number is how a customer finds a
+             sale again, and how you find it in Receipts. Hiding it makes a returns query harder.</p>
+           </div>
+
            <div class="card acc-green"><h2>${hIcon('pound')}VAT</h2>
              <p class="hint">UK prices include VAT, so this is shown as the amount already inside the total.</p>
              <label>VAT rate %</label>
@@ -536,6 +591,18 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
        var drop = document.getElementById('drop');
        var file = document.getElementById('logoFile');
        var data = document.getElementById('logoData');
+       // The highlight is rendered server-side for the initial state; without
+       // this it would not move until the page reloaded, so clicking an
+       // alignment would look like it had done nothing.
+       document.addEventListener('change', function (e) {
+         var seg = e.target.closest && e.target.closest('.seg');
+         if (!seg) return;
+         seg.querySelectorAll('label').forEach(function (l) {
+           var input = l.querySelector('input');
+           l.classList.toggle('on', Boolean(input && input.checked));
+         });
+       });
+
        var scale = document.getElementById('logoScale');
        var scaleOut = document.getElementById('logoScaleOut');
        if (scale && scaleOut) {
