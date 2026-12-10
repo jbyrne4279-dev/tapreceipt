@@ -453,6 +453,16 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
                }
                <span id="logoNote" class="muted" style="font-size:12.5px"></span>
              </div>
+             <label for="logoScale">Logo size</label>
+             <div class="row" style="margin-bottom:14px;gap:12px;flex-wrap:nowrap">
+               <span class="muted" aria-hidden="true" style="font-size:11px">Smaller</span>
+               <input type="range" id="logoScale" name="logoScale" min="40" max="200" step="5"
+                      value="${esc(branding.logoScale ?? 100)}" style="flex:1;min-width:0;padding:0"
+                      aria-describedby="logoScaleOut">
+               <span class="muted" aria-hidden="true" style="font-size:11px">Bigger</span>
+               <output id="logoScaleOut" for="logoScale"
+                       style="font-size:12.5px;min-width:42px;text-align:right">${esc(branding.logoScale ?? 100)}%</output>
+             </div>
              <label>…or link to one <span class="muted">(https)</span></label>
              <input name="logoUrl" value="${v('logoUrl')}" placeholder="https://yourshop.co.uk/logo.png" style="width:100%;margin-bottom:12px">
              <label>Lines under the name</label>
@@ -526,6 +536,12 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
        var drop = document.getElementById('drop');
        var file = document.getElementById('logoFile');
        var data = document.getElementById('logoData');
+       var scale = document.getElementById('logoScale');
+       var scaleOut = document.getElementById('logoScaleOut');
+       if (scale && scaleOut) {
+         scale.addEventListener('input', function () { scaleOut.textContent = scale.value + '%'; });
+       }
+
        var prev = document.getElementById('logoPreview');
        var note = document.getElementById('logoNote');
 

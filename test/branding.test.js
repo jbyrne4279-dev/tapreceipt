@@ -1,6 +1,8 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
+import { cleanLogoScale } from '../src/branding.js';
+import { receiptPage } from '../src/views.js';
 
 delete process.env.SUPABASE_URL;
 delete process.env.SUPABASE_SERVICE_KEY;
@@ -477,4 +479,45 @@ test('the receipt names its download after the shop', async () => {
 test('clicking save no longer leaves a duplicate receipt on the page', async () => {
   const html = await customerReceipt();
   assert.ok(!html.includes('id="saved"'), 'the inline duplicate should be gone');
+});
+
+/* ------------------------------------------------------ logo scale --- */
+
+test('the logo scale is clamped rather than rejected', () => {
+  // It comes from a slider, so a value outside the range means a stale or
+  // hand-edited form, not something worth failing a whole save over.
+  assert.equal(cleanLogoScale('10'), 40);
+  assert.equal(cleanLogoScale('500'), 200);
+  assert.equal(cleanLogoScale('40'), 40);
+  assert.equal(cleanLogoScale('200'), 200);
+});
+
+test('the default scale is stored as nothing', () => {
+  // So a logo nobody has resized keeps the fingerprint it had before this
+  // field existed, and does not falsely look like an edited style.
+  assert.equal(cleanLogoScale('100'), null);
+  assert.equal(cleanLogoScale(''), null);
+  assert.equal(cleanLogoScale('nonsense'), null);
+});
+
+test('dragging right makes a small logo bigger, not just a large one smaller', () => {
+  // max-width alone only shrinks: a logo narrower than the box would ignore
+  // the slider entirely when dragged right.
+  const at = (logoScale) => receiptPage(
+    { id: 'x', code: 'A-B', tillId: 't', currency: 'GBP', amountPence: 100,
+      createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 8.64e7).toISOString(),
+      items: [{ name: 'Milk', unitPence: 100, qty: 1 }] },
+    'Shop', { logoUrl: '/logo/shop', logoScale },
+  );
+  const widthOf = (html) => Number(/class="logo"[^>]*width:(\d+)px/.exec(html)?.[1]);
+  assert.equal(widthOf(at(100)), 170);
+  assert.equal(widthOf(at(40)), 68);
+  assert.equal(widthOf(at(200)), 340);
+  assert.ok(widthOf(at(200)) > widthOf(at(100)), 'bigger must mean bigger');
+});
+
+test('the slider is on the design page with its range', async () => {
+  const html = await (await getPage('/admin/s1/branding')).text();
+  assert.match(html, /id="logoScale"[^>]*min="40"/);
+  assert.match(html, /max="200"/);
 });

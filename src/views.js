@@ -36,7 +36,7 @@ const shell = (title, body, accent = '#1a6fa8') => `<!doctype html>
          font-family:ui-monospace,Menlo,Consolas,"Liberation Mono",monospace}
   .pad{padding:0 22px}
   .mid{text-align:center}
-  .logo{max-width:170px;max-height:46px;margin:26px auto 14px;display:block}
+  .logo{width:170px;max-height:46px;height:auto;object-fit:contain;margin:26px auto 14px;display:block}
   .shop{font-size:19px;font-weight:700;letter-spacing:.5px;margin:26px 0 0;color:${accent}}
   .logo + .shop{margin-top:0}
   .meta{font-size:11px;color:#5a7183;line-height:1.55;margin:8px 0 0}
@@ -90,8 +90,16 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
     .concat(branding.vatNumber ? [`VAT No: ${branding.vatNumber}`] : [])
     .filter(Boolean);
 
+  // Width is set, not capped. max-width alone only shrinks: a logo narrower
+  // than the box would ignore the slider entirely when dragged right, so
+  // "bigger" would silently do nothing for exactly the people most likely to
+  // reach for it. max-height still bounds a tall logo, and the aspect ratio is
+  // preserved because height is left to the browser.
+  const scale = Number(branding.logoScale) || 100;
+  const logoStyle =
+    ` style="width:${Math.round(170 * scale / 100)}px;max-height:${Math.round(46 * scale / 100)}px"`;
   const logo = branding.logoUrl
-    ? `<img class="logo" src="${esc(branding.logoUrl)}" alt="${esc(name)}">`
+    ? `<img class="logo" src="${esc(branding.logoUrl)}" alt="${esc(name)}"${logoStyle}>`
     : '';
 
   const itemCount = r.items.reduce((a, i) => a + i.qty, 0);
@@ -138,6 +146,7 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
     total: r.amountPence,
     vat: vat ? { amount: vat, rate: branding.vatRate } : null,
     footer: branding.footerText ?? null,
+    logoScale: Number(branding.logoScale) || null,
     logoUrl:
       typeof branding.logoUrl === 'string' && branding.logoUrl.startsWith('/logo/')
         ? branding.logoUrl

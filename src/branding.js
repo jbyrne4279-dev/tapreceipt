@@ -93,6 +93,23 @@ export function cleanVatRate(raw) {
   return n;
 }
 
+/**
+ * Logo size as a percentage of its default box, 40 to 200.
+ *
+ * Clamped rather than rejected: this comes from a slider, so a value outside
+ * the range means a stale or hand-edited form, not something worth stopping a
+ * save for. 100 is the default and is stored as null so an untouched logo
+ * keeps the same fingerprint it had before this field existed.
+ */
+export function cleanLogoScale(raw) {
+  const v = String(raw ?? '').trim();
+  if (!v) return null;
+  const n = Math.round(Number(v));
+  if (!Number.isFinite(n)) return null;
+  const clamped = Math.min(200, Math.max(40, n));
+  return clamped === 100 ? null : clamped;
+}
+
 export function cleanPromoUrl(raw) {
   const v = String(raw ?? '').trim();
   if (!v) return null;
@@ -114,6 +131,7 @@ export function parseBranding(body = {}) {
     logoUrl: cleanLogoUrl(body.logoUrl),
     accentColour: cleanColour(body.accentColour),
     vatRate: cleanVatRate(body.vatRate),
+    logoScale: cleanLogoScale(body.logoScale),
     promoUrl: cleanPromoUrl(body.promoUrl),
     headerLines: parseHeaderLines(body),
   };
@@ -212,6 +230,7 @@ export function parseBrandingForPreview(body = {}) {
     logoUrl: safe(() => cleanLogoUrl(body.logoUrl), null),
     accentColour: safe(() => cleanColour(body.accentColour), '#1a6fa8'),
     vatRate: safe(() => cleanVatRate(body.vatRate), null),
+    logoScale: safe(() => cleanLogoScale(body.logoScale), null),
     promoUrl: safe(() => cleanPromoUrl(body.promoUrl), null),
     headerLines: safe(() => parseHeaderLines(body), []),
   };
@@ -247,7 +266,7 @@ export function previewLogoDataUrl(raw) {
  */
 export function brandingFingerprint(b = {}) {
   const blank = (v) => (v === undefined || v === '' ? null : v);
-  const keys = [...Object.keys(FIELDS), 'logoUrl', 'accentColour', 'vatRate', 'promoUrl'].sort();
+  const keys = [...Object.keys(FIELDS), 'logoUrl', 'accentColour', 'vatRate', 'logoScale', 'promoUrl'].sort();
   const flat = keys.map((k) => [k, blank(b?.[k] ?? null)]);
   // Order matters: the header lines are printed top to bottom as given.
   const lines = Array.isArray(b?.headerLines) ? b.headerLines.map((l) => String(l ?? '')) : [];
