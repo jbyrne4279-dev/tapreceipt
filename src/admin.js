@@ -9,6 +9,7 @@ import {
   getLiveCard,
   revokeCard,
   listCollisions,
+  recentItemCoverage,
   listUnmappedDevices,
   listShopProviders,
   listRecentReceipts,
@@ -239,6 +240,7 @@ export function adminRouter() {
       // Same source as the NFC cards page, so the two can't show different URLs.
       for (const t of tills) await issueCard(req.shopId, t);
       const cards = await listCards(req.shopId);
+      const coverage = await recentItemCoverage(req.shopId);
       const quietHours = await hoursSinceLastReceipt(req.shopId);
       const daily = await dailyReceiptCounts(req.shopId, 14);
       const billing = subscriptionNotice(subscriptionState(await getSubscription(req.shopId)));
@@ -248,6 +250,7 @@ export function adminRouter() {
           stats,
           collisions,
           cards,
+          coverage,
           tills,
           unmapped,
           providers,
@@ -695,6 +698,7 @@ export function adminRouter() {
         await issueCard(req.shopId, tillId);
       }
       const cards = await listCards(req.shopId);
+      const coverage = await recentItemCoverage(req.shopId);
       const html = await cardsPage({
         shop,
         mappings,

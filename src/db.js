@@ -1266,3 +1266,31 @@ export function _setDemoMode(shopId, on = true) {
   const s = mem.shops.get(shopId);
   if (s) s.demo_mode = on;
 }
+
+/**
+ * How many of the recent receipts arrived with no line items.
+ *
+ * A shop whose receipts are all totals usually does not know why: its payment
+ * provider only ever sees an amount, and the basket exists only if the POS
+ * attaches it. Worth saying plainly rather than letting them discover it from
+ * a customer.
+ */
+export async function recentItemCoverage(shopId, limit = 25) {
+  let rows;
+  if (!sb) {
+    rows = mem.receipts
+      .filter((r) => r.shop_id === shopId)
+      .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
+      .slice(0, limit);
+  } else {
+    const { data, error } = await sb
+      .from('receipts').select('items, provider')
+      .eq('shop_id', shopId).order('created_at', { ascending: false }).limit(limit);
+    if (error) throw error;
+    rows = data;
+  }
+  const real = rows.filter((r) => r.provider !== 'demo');
+  if (!real.length) return null;
+  const withItems = real.filter((r) => Array.isArray(r.items) && r.items.length).length;
+  return { total: real.length, withItems, providers: [...new Set(real.map((r) => r.provider))] };
+}

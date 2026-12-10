@@ -61,7 +61,7 @@ function receiptStatus(r) {
     : '<span class="muted">Not collected</span>';
 }
 
-export function dashboardPage({ shop, stats, tills, unmapped, providers, receipts, blocks, quietHours, billing, collisions = [], cards = [], daily = [], baseUrl, notice }) {
+export function dashboardPage({ shop, stats, tills, unmapped, providers, receipts, blocks, quietHours, billing, collisions = [], cards = [], coverage = null, daily = [], baseUrl, notice }) {
   const cardByTill = new Map(cards.map((c) => [c.till_id, c]));
   // 11.2bn UK receipts a year produce ~28,000 tonnes of CO2 (Retail Times, 2024),
   // which is ~2.5g per receipt. Shown with its basis so it isn't a magic number.
@@ -176,6 +176,18 @@ export function dashboardPage({ shop, stats, tills, unmapped, providers, receipt
             figures on this page are not all real takings. Turn it off before this shop belongs
             to anyone.</p>
             <a href="/admin/${encodeURIComponent(shop.shopId)}/demo"><button>Open the demo till</button></a>
+          </div>`
+       : ''}
+
+     ${coverage && coverage.withItems === 0
+       ? `<div class="card acc-amber">
+            <h2>${hIcon('receipt')}Your receipts show totals only</h2>
+            <p class="muted" style="margin-top:0">None of your last ${esc(coverage.total)} sales
+            arrived with a list of what was bought, so customers see an amount and nothing else.
+            That is normal for a card terminal on its own: the terminal knows what was charged,
+            not what was in the basket. To itemise, your till software has to send the lines —
+            which ${esc(coverage.providers.join(' and '))} can do by attaching them to the
+            payment. Worth raising with whoever set up your till.</p>
           </div>`
        : ''}
 
