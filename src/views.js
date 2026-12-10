@@ -78,7 +78,12 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
   const when = new Date(r.createdAt).toLocaleString('en-GB', {
     dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/London',
   });
-  const until = new Date(r.expiresAt).toLocaleDateString('en-GB', { dateStyle: 'medium' });
+  // A missing or unparseable expiry drops the line rather than printing
+  // "Invalid Date" at a customer, which is worse than saying nothing.
+  const untilDate = new Date(r.expiresAt ?? NaN);
+  const until = Number.isNaN(untilDate.getTime())
+    ? null
+    : untilDate.toLocaleDateString('en-GB', { dateStyle: 'medium' });
 
   // Centred header block, as on a till receipt: who, where, when, VAT number.
   const headerLines = [...headerLinesOf(branding), when]
@@ -166,7 +171,9 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
        ${r.code ? `<p class="code">Receipt no. ${esc(r.code)}</p>` : ''}
        ${branding.returnsPolicy ? `<p class="note">${esc(branding.returnsPolicy)}</p>` : ''}
        ${branding.footerText ? `<p class="thanks">${esc(branding.footerText.toUpperCase())}</p>` : ''}
-       <p class="note">Bookmark this page to keep your receipt.<br>Available until ${esc(until)}.</p>
+       <p class="note">Bookmark this page to keep your receipt.${
+         until ? `<br>Available until ${esc(until)}.` : ''
+       }</p>
      </div>
      <hr class="rule">
      <div class="acts">

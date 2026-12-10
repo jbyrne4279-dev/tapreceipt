@@ -74,6 +74,25 @@ from picked
 where at < now()          -- never a sale dated in the future
 on conflict (provider, provider_txn_id) do nothing;
 
+-- Branding. The VAT number goes in the shop's VAT field, not in a header line:
+-- putting it in both prints it twice on every receipt.
+update shops set
+  name = 'Corner Shop',
+  claim_window_seconds = 25,
+  branding = '{
+    "logoUrl": null,
+    "accentColour": "#1a6fa8",
+    "vatRate": 20,
+    "vatNumber": "417 2290 55",
+    "promoUrl": null,
+    "promoText": "10% off your next visit before 31 January",
+    "footerText": null,
+    "returnsPolicy": "Returns accepted within 28 days with this receipt.",
+    "thanksMessage": "Thanks for shopping with us.",
+    "headerLines": ["12 Kirkgate, Leeds LS1 6BY", "0113 496 0188"]
+  }'::jsonb
+where shop_id = 'shop1';
+
 -- Three tills, each with its own terminal and its one card.
 insert into till_mappings (shop_id, provider, device_ref, till_id) values
   ('shop1', 'stripe', 'tmr_7FkJ2Qa', 'till-1'),
