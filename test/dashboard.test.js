@@ -124,3 +124,31 @@ test('figures without a real denominator are tiles, not rings', async () => {
   assert.match(html, /Receipts issued<\/div>/);
   assert.match(html, /Value covered<\/div>/);
 });
+
+/* ---------------------------------------------------- section colour --- */
+
+test('each stat tile carries its own hue', async () => {
+  const html = await dash();
+  assert.match(html, /class="tile blue"/);
+  assert.match(html, /class="tile green"/);   // money
+  assert.match(html, /class="tile purple"/);
+});
+
+test('tile numbers stay in text ink rather than the tile hue', async () => {
+  // A coloured number loses contrast and makes the figure harder to read; the
+  // icon beside it carries the identity instead.
+  const html = await dash();
+  assert.match(html, /\.tile \.n\{[^}]*color:#0a1f3c/);
+});
+
+test('sections are accented by what they are about, not for variety', async () => {
+  const html = await dash();
+  assert.match(html, /card acc-blue"><h2>[^<]*<svg[\s\S]{0,400}?Receipts per day/);
+  assert.match(html, /card acc-amber"><h2>[\s\S]{0,400}?Devices waiting/);
+  assert.match(html, /card acc-green"><h2>[\s\S]{0,400}?Payment providers/);
+});
+
+test('section headings carry an icon', async () => {
+  const html = await dash();
+  assert.match(html, /class="hIco"/);
+});

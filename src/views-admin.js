@@ -34,11 +34,32 @@ const shell = (title, body) => `<!doctype html>
   .heroText p{margin:0;color:#6b8296;font-size:13.5px;line-height:1.5}
 
   .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:4px}
-  .tile{background:#f7fbff;border:1px solid #e9f1f8;border-radius:12px;padding:14px 16px}
+  /* Hue carries identity; the icon carries meaning. Numbers stay in text ink so
+     they keep their contrast whatever the tile's colour. Validated as a set:
+     blue/green/purple clear the CVD and normal-vision separation floors. */
+  .tile{border-radius:12px;padding:14px 16px;border:1px solid}
   .tile .ico{width:26px;height:26px;border-radius:8px;display:flex;align-items:center;
-             justify-content:center;background:#e4eff8;margin-bottom:9px}
-  .tile .n{font-size:23px;font-weight:700;letter-spacing:-.4px}
+             justify-content:center;margin-bottom:9px}
+  .tile .n{font-size:23px;font-weight:700;letter-spacing:-.4px;color:#0a1f3c}
   .tile .l{font-size:11.5px;color:#6b8296;margin-top:1px}
+
+  .tile.blue  {background:#f5faff;border-color:#e2eef8}
+  .tile.blue   .ico{background:#e2eef8}
+  .tile.green {background:#f4faf5;border-color:#dfeee2}
+  .tile.green  .ico{background:#dfeee2}
+  .tile.purple{background:#faf6fc;border-color:#eee2f4}
+  .tile.purple .ico{background:#eee2f4}
+
+  /* Section accents, assigned by what the card is about rather than for variety:
+     blue = receipts, green = money, amber = needs action, red = a problem. */
+  .card.acc-blue  {border-left:4px solid #1a6fa8}
+  .card.acc-green {border-left:4px solid #2e7d32}
+  .card.acc-green  h2{color:#2e7d32}
+  .card.acc-amber {border-left:4px solid #f0a000}
+  .card.acc-amber  h2{color:#a66a00}
+  .card.acc-red   {border-left:4px solid #b3261e}
+  .card.acc-red    h2{color:#b3261e}
+  .card h2 .hIco{vertical-align:-3px;margin-right:7px}
 
   .spark{display:flex;align-items:flex-end;gap:2px;height:72px;margin-top:6px}
   .spark .bar{flex:1;background:#1a6fa8;border-radius:4px 4px 0 0;min-height:2px;
@@ -158,7 +179,7 @@ export function dashboardPage({ shop, stats, tills, unmapped, providers, receipt
      ${
        billing
          ? `<div class="card" style="border-left:4px solid ${billing.tone === 'stop' ? '#b3261e' : '#f0a000'}">
-              <h2>Subscription</h2><p class="muted" style="margin:0">${esc(billing.text)}</p></div>`
+              <h2>${hIcon('pound')}Subscription</h2><p class="muted" style="margin:0">${esc(billing.text)}</p></div>`
          : ''
      }
 
@@ -173,12 +194,12 @@ export function dashboardPage({ shop, stats, tills, unmapped, providers, receipt
          : ''
      }
 
-     <div class="card"><h2>Last 30 days</h2>
+     <div class="card acc-blue"><h2>${hIcon('chart')}Last 30 days</h2>
        ${ring(stats)}
        <div class="tiles">
-         ${tile(icons.receipt, stats.count, 'Receipts issued')}
-         ${tile(icons.pound, money(stats.totalPence), 'Value covered')}
-         ${tile(icons.leaf, co2, 'CO\u2082 not printed')}
+         ${tile(icons.receipt, stats.count, 'Receipts issued', 'blue')}
+         ${tile(icons.pound, money(stats.totalPence), 'Value covered', 'green')}
+         ${tile(icons.leaf, co2, 'CO\u2082 not printed', 'purple')}
        </div>
        <p class="muted" style="margin:14px 0 0">CO&#8322; estimated at 2.5&nbsp;g per receipt, from 28,000 tonnes across 11.2&nbsp;billion UK receipts a year (Retail Times, 2024).</p>
      </div>
@@ -188,7 +209,7 @@ export function dashboardPage({ shop, stats, tills, unmapped, providers, receipt
      ${
        blocks?.length
          ? `<div class="card" style="border-left:4px solid #f0a000">
-              <h2>Blocked claim attempts</h2>
+              <h2>${hIcon('shield')}Blocked claim attempts</h2>
               <p class="muted" style="margin-top:0">Someone repeatedly tried to open a receipt at a till
               with no recent payment, and was slowed down. A few is normal; a lot on one till is worth a look.</p>
               <table><thead><tr><th>Till</th><th>Blocked</th><th>Last</th></tr></thead><tbody>
@@ -203,9 +224,9 @@ export function dashboardPage({ shop, stats, tills, unmapped, providers, receipt
          : ''
      }
 
-     <div class="card"><h2>Devices waiting to be mapped</h2>${unmappedBlock}</div>
+     <div class="card acc-amber"><h2>${hIcon('plug')}Devices waiting to be mapped</h2>${unmappedBlock}</div>
 
-     <div class="card"><h2>Recent receipts</h2>
+     <div class="card acc-blue"><h2>${hIcon('receipt')}Recent receipts</h2>
        <table><thead><tr><th>When</th><th>Till</th><th>Amount</th><th>Status</th></tr></thead><tbody>
        ${
          receipts.length
@@ -224,11 +245,11 @@ export function dashboardPage({ shop, stats, tills, unmapped, providers, receipt
        </tbody></table>
      </div>
 
-     <div class="card"><h2>Tills &amp; card URLs</h2>
+     <div class="card acc-blue"><h2>${hIcon('card')}Tills &amp; card URLs</h2>
        <table><thead><tr><th>Till</th><th>Encode this on the card</th></tr></thead><tbody>${tillRows}</tbody></table>
      </div>
 
-     <div class="card"><h2>Payment providers</h2>
+     <div class="card acc-green"><h2>${hIcon('plug')}Payment providers</h2>
        <table><thead><tr><th>Provider</th><th>Status</th><th>Webhook URL</th></tr></thead><tbody>${providerRows}</tbody></table>
      </div>`,
   );
@@ -242,18 +263,18 @@ const icons = {
      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
      <path d="M4 3v18l2.5-1.5L9 21l2.5-1.5L14 21l2.5-1.5L19 21V3H4z"/>
      <path d="M8 8h7M8 12h7"/></svg>`,
-  pound: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#1a6fa8" stroke-width="2"
+  pound: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#2e7d32" stroke-width="2"
      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
      <path d="M15 6.5A3.5 3.5 0 0 0 8.5 8v4.5"/><path d="M6.5 12.5h6"/>
      <path d="M6.5 18h11"/><path d="M8.5 12.5V15a3 3 0 0 1-2 3"/></svg>`,
-  leaf: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#1a6fa8" stroke-width="2"
+  leaf: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#7b1fa2" stroke-width="2"
      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
      <path d="M20 4c0 9-5.5 14-12 14H5c0-8 5-12 11-13 1.5-.3 3-.7 4-1z"/>
      <path d="M5 20c2-5 5-8 9-10"/></svg>`,
 };
 
-const tile = (icon, value, label) =>
-  `<div class="tile"><div class="ico">${icon}</div>
+const tile = (icon, value, label, tone) =>
+  `<div class="tile ${tone}"><div class="ico">${icon}</div>
      <div class="n">${esc(value)}</div><div class="l">${esc(label)}</div></div>`;
 
 /**
@@ -309,9 +330,23 @@ function sparkCard(daily) {
     .join('');
 
   const total = daily.reduce((a, d) => a + d.count, 0);
-  return `<div class="card"><h2>Receipts per day</h2>
+  return `<div class="card acc-blue"><h2>${hIcon('chart')}Receipts per day</h2>
     <p class="muted" style="margin:0 0 4px">Last ${daily.length} days &middot; ${total} in total &middot; busiest day ${max}</p>
     <div class="spark" role="img" aria-label="Receipts issued each day for the last ${daily.length} days">${bars}</div>
     <div class="sparkAxis"><span>${esc(dayName(daily[0].date))}</span><span>${esc(dayName(daily[daily.length - 1].date))}</span></div>
   </div>`;
 }
+
+/** Small stroke icon for a section heading, inheriting the heading's colour. */
+const headerIcons = {
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  receipt: '<path d="M5 3v18l2.5-1.5L10 21l2.5-1.5L15 21l2.5-1.5L20 21V3H5z"/><path d="M9 8h7M9 12h7"/>',
+  plug: '<path d="M9 2v6M15 2v6"/><path d="M6 8h12v3a6 6 0 0 1-12 0V8z"/><path d="M12 17v5"/>',
+  card: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
+  shield: '<path d="M12 2l8 4v6c0 5-3.4 8.9-8 10-4.6-1.1-8-5-8-10V6l8-4z"/>',
+  pound: '<path d="M16 6.5A3.5 3.5 0 0 0 9 8v4.5"/><path d="M7 12.5h6"/><path d="M7 18h11"/>',
+};
+
+const hIcon = (name) =>
+  `<svg class="hIco" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+     stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${headerIcons[name] ?? ''}</svg>`;
