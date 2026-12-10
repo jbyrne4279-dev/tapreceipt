@@ -17,6 +17,7 @@ import {
   findReceiptsByCode,
   eraseShop,
   hoursSinceLastReceipt,
+  dailyReceiptCounts,
   findToken,
   touchToken,
   createToken,
@@ -224,6 +225,7 @@ export function adminRouter() {
         listClaimBlocks(req.shopId),
       ]);
       const quietHours = await hoursSinceLastReceipt(req.shopId);
+      const daily = await dailyReceiptCounts(req.shopId, 14);
       const billing = subscriptionNotice(subscriptionState(await getSubscription(req.shopId)));
       res.set('Cache-Control', 'no-store').send(
         dashboardPage({
@@ -236,6 +238,7 @@ export function adminRouter() {
           blocks,
           quietHours,
           billing,
+          daily,
           baseUrl: baseUrl(req),
           notice: req.query.mapped ? `Mapped to ${req.query.mapped}.` : null,
         }),

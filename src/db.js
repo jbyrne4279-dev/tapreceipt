@@ -1034,3 +1034,40 @@ export async function deleteStyle(shopId, id) {
     .eq('id', id);
   if (error) throw error;
 }
+
+/** Receipts per day for the last N days, oldest first. Gaps filled with zero. */
+export async function dailyReceiptCounts(shopId, days = 14) {
+  const since = new Date(Date.now() - (days - 1) * 86400000);
+  since.setUTCHours(0, 0, 0, 0);
+
+  let rows;
+  if (!sb) {
+    rows = mem.receipts
+      .filter((r) => r.shop_id === shopId && new Date(r.created_at) >= since)
+      .map((r) => r.created_at);
+  } else {
+    const { data, error } = await sb
+      .from('receipts')
+      .select('created_at')
+      .eq('shop_id', shopId)
+      .gte('created_at', since.toISOString());
+    if (error) throw error;
+    rows = data.map((r) => r.created_at);
+  }
+
+  const counts = new Map();
+  for (const iso of rows) {
+    const key = iso.slice(0, 10);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
+  // Every day present, including the quiet ones: missing bars would misread as
+  // a shorter period rather than a day with no sales.
+  const out = [];
+  for (let i = 0; i < days; i++) {
+    const d = new Date(since.getTime() + i * 86400000);
+    const key = d.toISOString().slice(0, 10);
+    out.push({ date: key, count: counts.get(key) ?? 0 });
+  }
+  return out;
+}

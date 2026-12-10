@@ -19,6 +19,34 @@ const shell = (title, body) => `<!doctype html>
   .stats{display:flex;gap:28px;flex-wrap:wrap}
   .stat .n{font-size:26px;font-weight:700}
   .stat .l{font-size:12px;color:#6b8296}
+
+  /* A ring is a meter: one ratio against a limit. Only the collection rate has
+     a real denominator, so only it gets one. */
+  .hero{display:flex;gap:26px;align-items:center;flex-wrap:wrap}
+  .ring{position:relative;width:132px;height:132px;flex:0 0 auto}
+  .ring svg{transform:rotate(-90deg)}
+  .ring .mid{position:absolute;inset:0;display:flex;flex-direction:column;
+             align-items:center;justify-content:center;text-align:center}
+  .ring .pct{font-size:30px;font-weight:700;letter-spacing:-.5px;line-height:1}
+  .ring .cap{font-size:10px;color:#6b8296;margin-top:3px;letter-spacing:.4px}
+  .heroText{min-width:200px;flex:1}
+  .heroText h3{margin:0 0 4px;font-size:17px}
+  .heroText p{margin:0;color:#6b8296;font-size:13.5px;line-height:1.5}
+
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:4px}
+  .tile{background:#f7fbff;border:1px solid #e9f1f8;border-radius:12px;padding:14px 16px}
+  .tile .ico{width:26px;height:26px;border-radius:8px;display:flex;align-items:center;
+             justify-content:center;background:#e4eff8;margin-bottom:9px}
+  .tile .n{font-size:23px;font-weight:700;letter-spacing:-.4px}
+  .tile .l{font-size:11.5px;color:#6b8296;margin-top:1px}
+
+  .spark{display:flex;align-items:flex-end;gap:2px;height:72px;margin-top:6px}
+  .spark .bar{flex:1;background:#1a6fa8;border-radius:4px 4px 0 0;min-height:2px;
+              transition:background .12s}
+  .spark .bar.zero{background:#dde7ef}
+  .spark .bar:hover{background:#0d4f7c}
+  .sparkAxis{display:flex;justify-content:space-between;font-size:10.5px;
+             color:#90a4ae;margin-top:7px}
   table{width:100%;border-collapse:collapse;font-size:14px}
   td,th{text-align:left;padding:8px 0;border-bottom:1px solid #eef3f7}
   th{font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:#90a4ae;font-weight:600}
@@ -70,7 +98,7 @@ function receiptStatus(r) {
     : '<span class="muted">Not collected</span>';
 }
 
-export function dashboardPage({ shop, stats, tills, unmapped, providers, receipts, blocks, quietHours, billing, baseUrl, notice }) {
+export function dashboardPage({ shop, stats, tills, unmapped, providers, receipts, blocks, quietHours, billing, daily = [], baseUrl, notice }) {
   // 11.2bn UK receipts a year produce ~28,000 tonnes of CO2 (Retail Times, 2024),
   // which is ~2.5g per receipt. Shown with its basis so it isn't a magic number.
   const co2Grams = Math.round(stats.count * 2.5);
@@ -146,14 +174,16 @@ export function dashboardPage({ shop, stats, tills, unmapped, providers, receipt
      }
 
      <div class="card"><h2>Last 30 days</h2>
-       <div class="stats">
-         <div class="stat"><div class="n">${stats.count}</div><div class="l">Receipts issued</div></div>
-         <div class="stat"><div class="n">${stats.claimed}</div><div class="l">Collected by customers</div></div>
-         <div class="stat"><div class="n">${money(stats.totalPence)}</div><div class="l">Value covered</div></div>
-         <div class="stat"><div class="n">${co2}</div><div class="l">CO&#8322; not printed</div></div>
+       ${ring(stats)}
+       <div class="tiles">
+         ${tile(icons.receipt, stats.count, 'Receipts issued')}
+         ${tile(icons.pound, money(stats.totalPence), 'Value covered')}
+         ${tile(icons.leaf, co2, 'CO\u2082 not printed')}
        </div>
-       <p class="muted" style="margin-bottom:0">CO&#8322; estimated at 2.5&nbsp;g per receipt, from 28,000 tonnes across 11.2&nbsp;billion UK receipts a year (Retail Times, 2024).</p>
+       <p class="muted" style="margin:14px 0 0">CO&#8322; estimated at 2.5&nbsp;g per receipt, from 28,000 tonnes across 11.2&nbsp;billion UK receipts a year (Retail Times, 2024).</p>
      </div>
+
+     ${sparkCard(daily)}
 
      ${
        blocks?.length
@@ -202,4 +232,86 @@ export function dashboardPage({ shop, stats, tills, unmapped, providers, receipt
        <table><thead><tr><th>Provider</th><th>Status</th><th>Webhook URL</th></tr></thead><tbody>${providerRows}</tbody></table>
      </div>`,
   );
+}
+
+/* ------------------------------------------------------------ chrome --- */
+
+// Stroke icons, sized to the tile. Inline so there is no icon-font request.
+const icons = {
+  receipt: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#1a6fa8" stroke-width="2"
+     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+     <path d="M4 3v18l2.5-1.5L9 21l2.5-1.5L14 21l2.5-1.5L19 21V3H4z"/>
+     <path d="M8 8h7M8 12h7"/></svg>`,
+  pound: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#1a6fa8" stroke-width="2"
+     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+     <path d="M15 6.5A3.5 3.5 0 0 0 8.5 8v4.5"/><path d="M6.5 12.5h6"/>
+     <path d="M6.5 18h11"/><path d="M8.5 12.5V15a3 3 0 0 1-2 3"/></svg>`,
+  leaf: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#1a6fa8" stroke-width="2"
+     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+     <path d="M20 4c0 9-5.5 14-12 14H5c0-8 5-12 11-13 1.5-.3 3-.7 4-1z"/>
+     <path d="M5 20c2-5 5-8 9-10"/></svg>`,
+};
+
+const tile = (icon, value, label) =>
+  `<div class="tile"><div class="ico">${icon}</div>
+     <div class="n">${esc(value)}</div><div class="l">${esc(label)}</div></div>`;
+
+/**
+ * Collection rate as a radial meter — a single ratio against a real limit.
+ * The other figures have no denominator, so they stay as plain tiles rather
+ * than inventing a target to draw a ring against.
+ */
+function ring(stats) {
+  const pct = stats.count ? Math.round((stats.claimed / stats.count) * 100) : 0;
+  const r = 56;
+  const circumference = 2 * Math.PI * r;
+  const offset = circumference * (1 - pct / 100);
+
+  const blurb = !stats.count
+    ? 'No receipts yet. This fills in once your till starts sending them.'
+    : pct >= 70
+      ? 'Most customers are taking their receipt, which is what the card is there for.'
+      : pct >= 30
+        ? 'Some customers are walking off without tapping. Check the card is visible and within reach at the till.'
+        : 'Few customers are tapping. Worth checking the card is where they can see it after paying.';
+
+  return `<div class="hero">
+    <div class="ring">
+      <svg width="132" height="132" viewBox="0 0 132 132" role="img"
+           aria-label="${esc(pct)}% of receipts collected">
+        <circle cx="66" cy="66" r="${r}" fill="none" stroke="#e4eff8" stroke-width="11"/>
+        <circle cx="66" cy="66" r="${r}" fill="none" stroke="#1a6fa8" stroke-width="11"
+                stroke-linecap="round" stroke-dasharray="${circumference.toFixed(1)}"
+                stroke-dashoffset="${offset.toFixed(1)}"/>
+      </svg>
+      <div class="mid"><div class="pct">${esc(pct)}%</div><div class="cap">COLLECTED</div></div>
+    </div>
+    <div class="heroText">
+      <h3>${esc(stats.claimed)} of ${esc(stats.count)} receipts collected</h3>
+      <p>${esc(blurb)}</p>
+    </div>
+  </div>`;
+}
+
+/** Receipts per day. Every day is drawn, including zeros. */
+function sparkCard(daily) {
+  if (!daily.length) return '';
+  const max = Math.max(...daily.map((d) => d.count), 1);
+  const dayName = (iso) =>
+    new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+
+  const bars = daily
+    .map((d) => {
+      const h = d.count ? Math.max(4, Math.round((d.count / max) * 100)) : 2;
+      return `<div class="bar${d.count ? '' : ' zero'}" style="height:${h}%"
+                   title="${esc(dayName(d.date))}: ${esc(d.count)} receipt${d.count === 1 ? '' : 's'}"></div>`;
+    })
+    .join('');
+
+  const total = daily.reduce((a, d) => a + d.count, 0);
+  return `<div class="card"><h2>Receipts per day</h2>
+    <p class="muted" style="margin:0 0 4px">Last ${daily.length} days &middot; ${total} in total &middot; busiest day ${max}</p>
+    <div class="spark" role="img" aria-label="Receipts issued each day for the last ${daily.length} days">${bars}</div>
+    <div class="sparkAxis"><span>${esc(dayName(daily[0].date))}</span><span>${esc(dayName(daily[daily.length - 1].date))}</span></div>
+  </div>`;
 }
