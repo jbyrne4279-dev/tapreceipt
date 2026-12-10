@@ -10,6 +10,10 @@ import {
   getReceipt,
   getBranding,
   setBranding,
+  listStyles,
+  getStyle,
+  saveStyle,
+  deleteStyle,
   findReceiptsByCode,
   eraseShop,
   hoursSinceLastReceipt,
@@ -48,7 +52,13 @@ import {
   recoverPage,
 } from './views-manage.js';
 import { receiptPage } from './views.js';
-import { parseBranding, parseLogoUpload, InvalidBranding } from './branding.js';
+import {
+  parseBranding,
+  parseLogoUpload,
+  parseBrandingForPreview,
+  previewLogoDataUrl,
+  InvalidBranding,
+} from './branding.js';
 import { subscriptionState, subscriptionNotice } from './billing.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { sendEmail, emailConfigured } from './email.js';
@@ -71,7 +81,22 @@ export function adminRouter() {
   // ~350KB encoded, so the limit has to clear that with room for the text fields.
   r.use(express.urlencoded({ extended: false, limit: '600kb' }));
 
-  const baseUrl = () => (process.env.PUBLIC_BASE_URL ?? '').replace(/\/$/, '');
+  /**
+   * Absolute base URL for anything that leaves this page — QR codes, card URLs,
+   * webhook URLs to paste into a provider.
+   *
+   * PUBLIC_BASE_URL wins when set, but it must not be required: unset, this used
+   * to yield a relative "/receipt/..." which a phone camera reads as plain text
+   * rather than a link, so the missed-tap QR silently did nothing. Falling back
+   * to the request's own host means these are always absolute. `trust proxy` is
+   * on, so req.protocol reflects X-Forwarded-Proto behind Railway.
+   */
+  const baseUrl = (req) => {
+    const configured = (process.env.PUBLIC_BASE_URL ?? '').trim().replace(/\/$/, '');
+    if (configured) return configured;
+    if (req?.get?.('host')) return `${req.protocol}://${req.get('host')}`;
+    return '';
+  };
 
   /**
    * Blocks configuration changes when a subscription has lapsed. Reading, and
@@ -139,7 +164,7 @@ export function adminRouter() {
           hashToken(token),
           new Date(Date.now() + 60 * 60 * 1000).toISOString(),
         );
-        const link = `${baseUrl()}/admin/${encodeURIComponent(shopId)}/recover/${token}`;
+        const link = `${baseUrl(req)}/admin/${encodeURIComponent(shopId)}/recover/${token}`;
         await sendEmail({
           to: email,
           subject: 'Get back into your TapReceipt dashboard',
@@ -211,7 +236,7 @@ export function adminRouter() {
           blocks,
           quietHours,
           billing,
-          baseUrl: baseUrl(),
+          baseUrl: baseUrl(req),
           notice: req.query.mapped ? `Mapped to ${req.query.mapped}.` : null,
         }),
       );
@@ -345,6 +370,7 @@ export function adminRouter() {
   const renderBranding = async (req, res, { branding, notice, error, status = 200 }) => {
     const shop = await getShop(req.shopId);
     const logo = await getLogo(req.shopId);
+    const styles = await listStyles(req.shopId);
     // The preview must show the stored logo, not the typed URL, since that is
     // what customers will actually get.
     const shown = logo
@@ -356,6 +382,7 @@ export function adminRouter() {
         branding,
         hasLogo: Boolean(logo),
         logoSrc: shown.logoUrl ?? null,
+        styles,
         previewHtml: receiptPage(SAMPLE, shop.name, shown, { preview: true }),
         notice,
         error,
@@ -363,11 +390,92 @@ export function adminRouter() {
     );
   };
 
+  /**
+   * Renders the preview only. Called on every keystroke (debounced), so it
+   * stores nothing and forgives half-typed values.
+   */
+  r.post('/:shopId/branding/preview', requireShopSession, async (req, res, next) => {
+    try {
+      const shop = await getShop(req.shopId);
+      const branding = parseBrandingForPreview(req.body);
+
+      // A logo the user just dropped has not been saved yet, so show it from
+      // the pending data: URL. Re-sniffed, never stored.
+      if (req.body?.logoData) {
+        branding.logoUrl = (() => {
+          try {
+            return previewLogoDataUrl(req.body.logoData);
+          } catch {
+            return null;
+          }
+        })();
+      } else if (!req.body?.removeLogo) {
+        const logo = await getLogo(req.shopId);
+        if (logo) branding.logoUrl = `/logo/${req.shopId}?v=${logo.etag}`;
+      }
+
+      res
+        .set({ 'Cache-Control': 'no-store', 'Content-Type': 'text/html; charset=utf-8' })
+        .send(receiptPage(SAMPLE, shop.name, branding, { preview: true }));
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  /* ------------------------------------------------------ saved styles --- */
+
+  r.post('/:shopId/branding/styles', requireShopSession, requireActive, async (req, res, next) => {
+    try {
+      const name = String(req.body?.styleName ?? '').trim().slice(0, 40);
+      if (!name) return res.status(400).send('Give the style a name.');
+      const branding = parseBranding(req.body); // strict: a saved style must be valid
+      await saveStyle(req.shopId, name, branding);
+      await audit(req.shopId, req.actor, 'saved receipt style', { name });
+      res.redirect(302, `/admin/${encodeURIComponent(req.shopId)}/branding?ok=1&saved=${encodeURIComponent(name)}`);
+    } catch (e) {
+      if (e instanceof InvalidBranding) {
+        return renderBranding(req, res, { branding: req.body, error: e.message, status: 400 });
+      }
+      next(e);
+    }
+  });
+
+  r.post('/:shopId/branding/styles/:id/apply', requireShopSession, requireActive, async (req, res, next) => {
+    try {
+      const style = await getStyle(req.shopId, req.params.id);
+      if (!style) return res.status(404).send('That style no longer exists.');
+      await setBranding(req.shopId, style.branding);
+      await audit(req.shopId, req.actor, 'applied receipt style', { name: style.name });
+      res.redirect(302, `/admin/${encodeURIComponent(req.shopId)}/branding?ok=1&applied=${encodeURIComponent(style.name)}`);
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  r.post('/:shopId/branding/styles/:id/delete', requireShopSession, requireActive, async (req, res, next) => {
+    try {
+      const style = await getStyle(req.shopId, req.params.id);
+      await deleteStyle(req.shopId, req.params.id);
+      if (style) await audit(req.shopId, req.actor, 'deleted receipt style', { name: style.name });
+      res.redirect(302, `/admin/${encodeURIComponent(req.shopId)}/branding`);
+    } catch (e) {
+      next(e);
+    }
+  });
+
   r.get('/:shopId/branding', requireShopSession, async (req, res, next) => {
     try {
+      const applied = typeof req.query.applied === 'string' ? req.query.applied : null;
+      const saved = typeof req.query.saved === 'string' ? req.query.saved : null;
       await renderBranding(req, res, {
         branding: await getBranding(req.shopId),
-        notice: req.query.ok ? 'Saved.' : null,
+        notice: applied
+          ? `Now using "${applied}".`
+          : saved
+            ? `Saved as "${saved}".`
+            : req.query.ok
+              ? 'Saved.'
+              : null,
       });
     } catch (e) {
       next(e);
@@ -446,7 +554,7 @@ export function adminRouter() {
       // even with a correct id.
       if (!receipt || receipt.shopId !== req.shopId) return res.status(404).send('Receipt not found.');
       const shop = await getShop(req.shopId);
-      const html = await receiptDetailPage({ shop, receipt, baseUrl: baseUrl() });
+      const html = await receiptDetailPage({ shop, receipt, baseUrl: baseUrl(req) });
       res.set('Cache-Control', 'no-store').send(html);
     } catch (e) {
       next(e);
@@ -464,7 +572,7 @@ export function adminRouter() {
           shop,
           configured,
           catalogue: listProviders(),
-          baseUrl: baseUrl(),
+          baseUrl: baseUrl(req),
           notice: req.query.ok ? String(req.query.ok).slice(0, 120) : null,
         }),
       );
@@ -498,7 +606,7 @@ export function adminRouter() {
         return res.status(400).send('Amount format must be decimal or minor.');
       }
       // Square signs its own notification URL, so it must match ours exactly.
-      if (provider === 'square') config.notificationUrl = `${baseUrl()}/webhook/square/${req.shopId}`;
+      if (provider === 'square') config.notificationUrl = `${baseUrl(req)}/webhook/square/${req.shopId}`;
 
       await upsertShopProvider(req.shopId, provider, secret, config);
       await audit(req.shopId, req.actor, 'connected provider', { provider });
@@ -542,7 +650,7 @@ export function adminRouter() {
         shop,
         mappings,
         unmapped,
-        baseUrl: baseUrl(),
+        baseUrl: baseUrl(req),
         notice: req.query.ok ? String(req.query.ok).slice(0, 120) : null,
       });
       res.set('Cache-Control', 'no-store').send(html);

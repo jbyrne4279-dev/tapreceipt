@@ -33,7 +33,13 @@ export function signupRouter() {
   const r = express.Router();
   r.use(express.urlencoded({ extended: false, limit: '16kb' }));
 
-  const baseUrl = () => (process.env.PUBLIC_BASE_URL ?? '').replace(/\/$/, '');
+  // Absolute, with or without PUBLIC_BASE_URL set — see admin.js for why.
+  const baseUrl = (req) => {
+    const configured = (process.env.PUBLIC_BASE_URL ?? '').trim().replace(/\/$/, '');
+    if (configured) return configured;
+    if (req?.get?.('host')) return `${req.protocol}://${req.get('host')}`;
+    return '';
+  };
 
   r.get('/', (_req, res) => res.send(landingPage()));
   r.get('/signup', (_req, res) => res.send(signupPage()));
@@ -74,7 +80,7 @@ export function signupRouter() {
         res
           .status(201)
           .set('Cache-Control', 'no-store')
-          .send(signupDonePage({ shopId, name, token, baseUrl: baseUrl() }));
+          .send(signupDonePage({ shopId, name, token, baseUrl: baseUrl(req) }));
       } catch (e) {
         next(e);
       }

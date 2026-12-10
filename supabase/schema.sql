@@ -112,3 +112,17 @@ grant select, insert, update, delete on public.shop_providers   to service_role;
 grant select, insert, update, delete on public.till_mappings    to service_role;
 grant select, insert, update, delete on public.unmapped_devices to service_role;
 grant select, insert, update, delete on public.receipts         to service_role;
+
+-- Named receipt designs a shop can switch between.
+create table if not exists receipt_styles (
+  id         uuid primary key default gen_random_uuid(),
+  shop_id    text not null references shops(shop_id) on delete cascade,
+  name       text not null,
+  branding   jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  unique (shop_id, name)
+);
+
+create index if not exists receipt_styles_shop_idx on receipt_styles (shop_id, created_at);
+alter table receipt_styles enable row level security;
+grant select, insert, update, delete on public.receipt_styles to service_role;

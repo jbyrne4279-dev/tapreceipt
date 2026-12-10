@@ -128,6 +128,27 @@ image from its magic bytes, never the declared type or filename. **SVG is refuse
 script and is served from our own origin, so a malicious one would execute in the receipt page's
 context. Raster formats cannot. Stored logos are served from `/logo/<shopId>` with an ETag.
 
+### Live preview and saved styles
+
+The editor re-renders the preview as you type, debounced at 300 ms. It posts the form to a
+preview endpoint and swaps the iframe, rather than rebuilding the receipt in JavaScript, so the
+preview and the real receipt cannot drift apart. Saving must reject bad input and previewing must
+not — a half-typed `#1a6` would otherwise flash an error on every keystroke — so
+`parseBrandingForPreview` falls back to defaults where the strict parser throws. A logo that has
+been dropped but not saved is shown from its data URL, re-sniffed each time and never stored.
+
+Shops can keep several named designs and switch between them. The live branding stays in
+`shops.branding`, so receipts are unaffected; applying a style copies it across.
+
+Header lines are a free list rather than fixed address and phone fields. `headerLinesOf` folds
+the old two fields in when reading, so upgrading does not wipe an existing shop's address.
+
+### Absolute URLs
+
+`baseUrl(req)` prefers `PUBLIC_BASE_URL` but falls back to the request's own host. It must not be
+required: unset, QR codes encoded a relative `/receipt/...`, which a phone camera reads as plain
+text instead of a link, so the missed-tap QR silently did nothing.
+
 ### Branding is untrusted input
 
 Everything on the Receipt design page is typed by a shop and rendered on a page customers open,

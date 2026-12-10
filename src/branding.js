@@ -10,9 +10,10 @@
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
+export const MAX_HEADER_LINES = 8;
+export const HEADER_LINE_MAX = 80;
+
 export const FIELDS = {
-  headerLine: { max: 80, label: 'Address or strapline' },
-  phone: { max: 40, label: 'Phone' },
   vatNumber: { max: 30, label: 'VAT number' },
   returnsPolicy: { max: 300, label: 'Returns policy' },
   footerText: { max: 200, label: 'Thank-you message' },
@@ -20,6 +21,42 @@ export const FIELDS = {
 };
 
 export class InvalidBranding extends Error {}
+
+/**
+ * Header lines are a free list: a shop might want an address over three lines,
+ * a phone number, a company number and a strapline, and the old two fixed
+ * fields could not express that.
+ */
+export function parseHeaderLines(body = {}) {
+  // Fall back to the two fixed fields this replaced, so an old cached form or
+  // an integration still posting them is not silently dropped.
+  const raw =
+    body.headerLines ??
+    body['headerLines[]'] ??
+    [body.headerLine, body.phone].filter(Boolean);
+  const list = (Array.isArray(raw) ? raw : [raw])
+    .map((v) => String(v ?? '').trim())
+    .filter(Boolean);
+
+  if (list.length > MAX_HEADER_LINES) {
+    throw new InvalidBranding(`At most ${MAX_HEADER_LINES} header lines.`);
+  }
+  for (const line of list) {
+    if (line.length > HEADER_LINE_MAX) {
+      throw new InvalidBranding(`Header lines must be under ${HEADER_LINE_MAX} characters.`);
+    }
+  }
+  return list;
+}
+
+/**
+ * Reading side. Branding saved before header lines existed has `headerLine`
+ * and `phone`, so fold those in rather than losing a shop's address on upgrade.
+ */
+export function headerLinesOf(branding = {}) {
+  if (Array.isArray(branding.headerLines)) return branding.headerLines;
+  return [branding.headerLine, branding.phone].filter(Boolean);
+}
 
 /** Only http(s) image URLs. Blocks javascript:, data: and protocol-relative. */
 export function cleanLogoUrl(raw) {
@@ -78,6 +115,7 @@ export function parseBranding(body = {}) {
     accentColour: cleanColour(body.accentColour),
     vatRate: cleanVatRate(body.vatRate),
     promoUrl: cleanPromoUrl(body.promoUrl),
+    headerLines: parseHeaderLines(body),
   };
   for (const [key, spec] of Object.entries(FIELDS)) {
     const v = String(body[key] ?? '').trim();
@@ -150,4 +188,49 @@ export function parseLogoUpload(dataUrlOrBase64) {
     throw new InvalidBranding('Logo must be a PNG, JPEG, GIF or WebP image. SVG is not accepted.');
   }
   return { contentType, base64: buf.toString('base64'), bytes: buf.length };
+}
+
+/**
+ * Branding for the live preview.
+ *
+ * Saving must reject bad input; previewing must not. Someone halfway through
+ * typing "#1a6fa8" has "#1a6" in the box, and throwing on every keystroke would
+ * make the preview flicker between an error and a render. So anything invalid
+ * silently falls back to its default here, and the strict parser still guards
+ * what actually gets stored.
+ */
+export function parseBrandingForPreview(body = {}) {
+  const safe = (fn, fallback) => {
+    try {
+      return fn();
+    } catch {
+      return fallback;
+    }
+  };
+
+  const out = {
+    logoUrl: safe(() => cleanLogoUrl(body.logoUrl), null),
+    accentColour: safe(() => cleanColour(body.accentColour), '#1a6fa8'),
+    vatRate: safe(() => cleanVatRate(body.vatRate), null),
+    promoUrl: safe(() => cleanPromoUrl(body.promoUrl), null),
+    headerLines: safe(() => parseHeaderLines(body), []),
+  };
+  for (const [key, spec] of Object.entries(FIELDS)) {
+    const v = String(body[key] ?? '').trim();
+    out[key] = v ? v.slice(0, spec.max) : null;
+  }
+  return out;
+}
+
+/**
+ * Turns a pending upload into a data: URL safe to show in the preview only.
+ *
+ * The bytes are sniffed and the URL rebuilt from what we actually found, so a
+ * file claiming to be a PNG cannot smuggle anything else through. This never
+ * reaches the database — cleanLogoUrl still refuses data: URLs on save.
+ */
+export function previewLogoDataUrl(raw) {
+  const parsed = parseLogoUpload(raw);
+  if (!parsed) return null;
+  return `data:${parsed.contentType};base64,${parsed.base64}`;
 }

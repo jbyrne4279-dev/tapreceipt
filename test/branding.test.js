@@ -103,8 +103,7 @@ test('branding saves and appears on the customer receipt', async () => {
   assert.equal(
     (
       await save({
-        headerLine: '12 High Street, Leeds',
-        phone: '0113 496 0000',
+        headerLines: '12 High Street, Leeds',
         accentColour: '#7b1fa2',
         vatRate: '20',
         vatNumber: 'GB123456789',
@@ -118,7 +117,6 @@ test('branding saves and appears on the customer receipt', async () => {
 
   const html = await customerReceipt();
   assert.match(html, /12 High Street, Leeds/);
-  assert.match(html, /0113 496 0000/);
   assert.match(html, /#7b1fa2/);
   assert.match(html, /Includes VAT at 20%/);
   assert.match(html, /£2\.16/);
@@ -406,4 +404,54 @@ test('a validation failure says the logo has to be chosen again', async () => {
   });
   assert.equal(res.status, 400);
   assert.match(await res.text(), /choose the file again/i);
+});
+
+/* ------------------------------------------------- header lines --- */
+
+const { parseHeaderLines, headerLinesOf, MAX_HEADER_LINES } = await import('../src/branding.js');
+
+test('a shop can have as many header lines as it needs', async () => {
+  const body = new URLSearchParams();
+  for (const l of ['12 High Street', 'Leeds LS1 1AA', '0113 496 0000', 'Co. No. 12345678']) {
+    body.append('headerLines', l);
+  }
+  const res = await fetch(`${base}/admin/s1/branding`, {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body,
+    redirect: 'manual',
+  });
+  assert.equal(res.status, 302);
+
+  const html = await customerReceipt();
+  for (const l of ['12 High Street', 'Leeds LS1 1AA', '0113 496 0000', 'Co. No. 12345678']) {
+    assert.match(html, new RegExp(l.replace(/\./g, '\\.')));
+  }
+});
+
+test('blank lines are dropped rather than printed as gaps', () => {
+  assert.deepEqual(parseHeaderLines({ headerLines: ['A', '  ', 'B', ''] }), ['A', 'B']);
+});
+
+test('too many header lines is refused', () => {
+  const many = Array.from({ length: MAX_HEADER_LINES + 1 }, (_, i) => `line ${i}`);
+  assert.throws(() => parseHeaderLines({ headerLines: many }), /At most/);
+});
+
+test('an over-long header line is refused', () => {
+  assert.throws(() => parseHeaderLines({ headerLines: ['x'.repeat(200)] }), /under 80/);
+});
+
+test('branding saved before header lines existed still shows its address', () => {
+  // Upgrading must not silently wipe a shop's address off its receipts.
+  assert.deepEqual(headerLinesOf({ headerLine: '12 High St', phone: '0113 496 0000' }), [
+    '12 High St',
+    '0113 496 0000',
+  ]);
+});
+
+test('header lines are escaped on the receipt', async () => {
+  await save({ headerLines: '<script>alert(1)</script>' });
+  const html = await customerReceipt();
+  assert.ok(!html.includes('<script>alert(1)'));
 });

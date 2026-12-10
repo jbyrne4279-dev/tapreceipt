@@ -37,6 +37,7 @@ const mem = {
   tokens: new Map(),
   audit: [],
   recovery: new Map(),
+  styles: new Map(),
 };
 
 export function resetMemory() {
@@ -46,6 +47,7 @@ export function resetMemory() {
   mem.tokens = new Map();
   mem.audit = [];
   mem.recovery = new Map();
+  mem.styles = new Map();
   mem.receipts = [];
   mem.providers = new Map();
   mem.tills = new Map();
@@ -961,4 +963,74 @@ export async function getSubscription(shopId) {
   return data
     ? { plan: data.plan, status: data.subscription_status, trialEndsAt: data.trial_ends_at }
     : null;
+}
+
+/* --------------------------------------------------- receipt styles --- */
+
+export async function listStyles(shopId) {
+  if (!sb) {
+    return [...mem.styles.values()]
+      .filter((s) => s.shop_id === shopId)
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .map((s) => ({ id: s.id, name: s.name }));
+  }
+  const { data, error } = await sb
+    .from('receipt_styles')
+    .select('id, name')
+    .eq('shop_id', shopId)
+    .order('created_at');
+  if (error) throw error;
+  return data;
+}
+
+export async function getStyle(shopId, id) {
+  if (!sb) {
+    const s = mem.styles.get(id);
+    return s && s.shop_id === shopId ? { id: s.id, name: s.name, branding: s.branding } : null;
+  }
+  const { data, error } = await sb
+    .from('receipt_styles')
+    .select('id, name, branding')
+    .eq('shop_id', shopId)
+    .eq('id', id)
+    .maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+/** Creates or replaces a named style. Saving the same name again overwrites it. */
+export async function saveStyle(shopId, name, branding) {
+  if (!sb) {
+    const existing = [...mem.styles.values()].find((s) => s.shop_id === shopId && s.name === name);
+    if (existing) {
+      existing.branding = branding;
+      return { id: existing.id, name };
+    }
+    const id = randomUUID();
+    mem.styles.set(id, {
+      id, shop_id: shopId, name, branding, created_at: new Date().toISOString(),
+    });
+    return { id, name };
+  }
+  const { data, error } = await sb
+    .from('receipt_styles')
+    .upsert({ shop_id: shopId, name, branding }, { onConflict: 'shop_id,name' })
+    .select('id, name')
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function deleteStyle(shopId, id) {
+  if (!sb) {
+    const s = mem.styles.get(id);
+    if (s && s.shop_id === shopId) mem.styles.delete(id);
+    return;
+  }
+  const { error } = await sb
+    .from('receipt_styles')
+    .delete()
+    .eq('shop_id', shopId)
+    .eq('id', id);
+  if (error) throw error;
 }

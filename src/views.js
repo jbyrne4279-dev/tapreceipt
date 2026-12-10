@@ -1,4 +1,4 @@
-import { vatFromGross } from './branding.js';
+import { vatFromGross, headerLinesOf } from './branding.js';
 
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -242,7 +242,7 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
   const until = new Date(r.expiresAt).toLocaleDateString('en-GB', { dateStyle: 'medium' });
 
   // Centred header block, as on a till receipt: who, where, when, VAT number.
-  const headerLines = [branding.headerLine, branding.phone, when]
+  const headerLines = [...headerLinesOf(branding), when]
     .concat(branding.vatNumber ? [`VAT No: ${branding.vatNumber}`] : [])
     .filter(Boolean);
 

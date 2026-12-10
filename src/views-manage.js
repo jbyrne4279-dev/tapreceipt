@@ -1,4 +1,5 @@
 import QRCode from 'qrcode';
+import { headerLinesOf } from './branding.js';
 
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -385,8 +386,9 @@ export async function receiptDetailPage({ shop, receipt, baseUrl }) {
 
 /* -------------------------------------------------------- branding --- */
 
-export function brandingPage({ shop, branding, previewHtml, notice, error, hasLogo = false, logoSrc = null }) {
+export function brandingPage({ shop, branding, previewHtml, notice, error, hasLogo = false, logoSrc = null, styles = [] }) {
   const v = (k) => esc(branding?.[k] ?? '');
+  const headerLines = headerLinesOf(branding ?? {});
   return page(
     shop.name,
     shop.shopId,
@@ -394,7 +396,34 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
     `${flash(notice, error)}
      <div style="display:grid;grid-template-columns:1fr 420px;gap:20px;align-items:start" class="split">
        <div>
-         <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/branding">
+         <div class="card"><h2>Saved styles</h2>
+           <p class="hint">Keep more than one look — a everyday one and a Christmas one, say — and
+           switch between them. Applying a style replaces what customers see straight away.</p>
+           ${
+             styles.length
+               ? `<table><tbody>${styles
+                   .map(
+                     (st) => `<tr>
+                       <td><strong>${esc(st.name)}</strong></td>
+                       <td style="text-align:right">
+                         <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/branding/styles/${esc(st.id)}/apply" style="display:inline">
+                           <button type="submit">Use this</button></form>
+                         <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/branding/styles/${esc(st.id)}/delete" style="display:inline"
+                               onsubmit="return confirm('Delete the style &quot;${esc(st.name)}&quot;?')">
+                           <button class="danger" type="submit">Delete</button></form>
+                       </td></tr>`,
+                   )
+                   .join('')}</tbody></table>`
+               : '<p class="muted" style="margin:0">None saved yet. Design one below, then save it with a name.</p>'
+           }
+           <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/branding/styles"
+                 id="styleForm" class="row" style="margin-top:16px">
+             <input name="styleName" placeholder="Christmas" required maxlength="40" style="width:170px">
+             <button type="submit">Save current design as…</button>
+           </form>
+         </div>
+
+         <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/branding" id="brandingForm">
            <div class="card"><h2>Header</h2>
              <p class="hint">What sits at the top of every receipt, like the letterhead on a paper one.</p>
              <label>Logo</label>
@@ -423,10 +452,24 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
              </div>
              <label>…or link to one <span class="muted">(https)</span></label>
              <input name="logoUrl" value="${v('logoUrl')}" placeholder="https://yourshop.co.uk/logo.png" style="width:100%;margin-bottom:12px">
-             <label>Address or strapline</label>
-             <input name="headerLine" value="${v('headerLine')}" maxlength="80" placeholder="12 High Street, Leeds LS1 1AA" style="width:100%;margin-bottom:12px">
-             <label>Phone</label>
-             <input name="phone" value="${v('phone')}" maxlength="40" placeholder="0113 496 0000" style="width:100%;margin-bottom:12px">
+             <label>Lines under the name</label>
+             <p class="hint" style="margin:0 0 8px">Address, phone, company number, strapline —
+             as many lines as you need, shown in this order.</p>
+             <div id="headerLines">
+               ${
+                 (headerLines.length ? headerLines : [''])
+                   .map(
+                     (line) => `<div class="row headerLineRow" style="margin-bottom:8px">
+                       <input name="headerLines" value="${esc(line)}" maxlength="80"
+                              placeholder="12 High Street, Leeds LS1 1AA" style="flex:1;min-width:0">
+                       <button type="button" class="ghost removeLine" title="Remove this line"
+                               aria-label="Remove this line">&times;</button>
+                     </div>`,
+                   )
+                   .join('')
+               }
+             </div>
+             <button type="button" class="ghost" id="addLine" style="margin-bottom:14px">+ Add a line</button>
              <label>Accent colour</label>
              <div class="row">
                <input type="color" id="colourWheel" value="${esc(branding?.accentColour ?? '#1a6fa8')}"
@@ -465,8 +508,9 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
        </div>
 
        <div class="card" style="position:sticky;top:16px">
-         <h2>Preview</h2>
-         <p class="hint">A sample sale, shown exactly as a customer would see it.</p>
+         <h2>Preview <span id="previewState" class="muted" style="text-transform:none;letter-spacing:0;font-weight:400"></span></h2>
+         <p class="hint">A sample sale, shown exactly as a customer would see it. Updates as you
+         type — nothing is saved until you press Save branding.</p>
          <iframe srcdoc="${esc(previewHtml)}" style="width:100%;height:560px;border:1px solid #e3eef7;border-radius:10px;background:#eaf4fb"
                  sandbox referrerpolicy="no-referrer" title="Receipt preview"></iframe>
        </div>
@@ -487,7 +531,7 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
          note.style.color = bad ? '#b3261e' : '#6b8296';
        }
 
-       function take(f) {
+       var take = function (f) {
          if (!f) return;
          if (OK.indexOf(f.type) < 0) return say('That file type is not supported. Use PNG, JPEG, GIF or WebP.', true);
          if (f.size > MAX) return say('That file is ' + Math.round(f.size / 1024) + ' KB. The limit is 256 KB.', true);
@@ -500,7 +544,7 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
          };
          r.onerror = function () { say('That file could not be read.', true); };
          r.readAsDataURL(f);
-       }
+       };
 
        drop.addEventListener('click', function () { file.click(); });
        drop.addEventListener('keydown', function (e) {
@@ -527,6 +571,103 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
        hex.addEventListener('input', function () {
          if (/^#[0-9a-fA-F]{6}$/.test(hex.value.trim())) wheel.value = hex.value.trim();
        });
+
+       // ---- live preview -------------------------------------------------
+       // Re-rendered by the server rather than rebuilt in JS, so the preview
+       // and the real receipt can never drift apart.
+       var form = document.getElementById('brandingForm');
+       var frame = document.querySelector('iframe[title="Receipt preview"]');
+       var state = document.getElementById('previewState');
+       var timer, inFlight, pending = false;
+
+       function collect() {
+         var fd = new FormData(form);
+         var params = new URLSearchParams();
+         fd.forEach(function (val, key) {
+           // The logo can be ~350KB; only send it while one is actually pending.
+           if (key === 'logoData' && !val) return;
+           params.append(key, val);
+         });
+         return params;
+       }
+
+       function refresh() {
+         if (inFlight) { pending = true; return; }
+         inFlight = true;
+         state.textContent = 'updating…';
+         fetch(window.location.pathname + '/preview', {
+           method: 'POST',
+           headers: { 'content-type': 'application/x-www-form-urlencoded' },
+           body: collect(),
+         })
+           .then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); })
+           .then(function (html) { frame.srcdoc = html; state.textContent = ''; })
+           .catch(function () { state.textContent = 'preview unavailable'; })
+           .then(function () {
+             inFlight = false;
+             if (pending) { pending = false; refresh(); }
+           });
+       }
+
+       function scheduleRefresh() {
+         clearTimeout(timer);
+         timer = setTimeout(refresh, 300);   // debounce typing
+       }
+
+       form.addEventListener('input', scheduleRefresh);
+       form.addEventListener('change', scheduleRefresh);
+
+       // A dropped logo should show in the preview before it is saved.
+       var origTake = take;
+       take = function (f) {
+         origTake(f);
+         setTimeout(scheduleRefresh, 250);
+       };
+       file.addEventListener('change', function () { setTimeout(scheduleRefresh, 300); });
+       drop.addEventListener('drop', function () { setTimeout(scheduleRefresh, 300); });
+
+       // Saving a named style posts the same fields, so copy them across.
+       document.getElementById('styleForm').addEventListener('submit', function (e) {
+         collect().forEach(function (val, key) {
+           if (key === 'styleName') return;
+           var h = document.createElement('input');
+           h.type = 'hidden'; h.name = key; h.value = val;
+           e.target.appendChild(h);
+         });
+       });
+
+       // ---- header lines -------------------------------------------------
+       var linesBox = document.getElementById('headerLines');
+
+       function rowCount() { return linesBox.querySelectorAll('.headerLineRow').length; }
+
+       function syncRemoveButtons() {
+         // Keep one row always: removing the last would leave nothing to type in.
+         var only = rowCount() <= 1;
+         linesBox.querySelectorAll('.removeLine').forEach(function (b) {
+           b.style.visibility = only ? 'hidden' : 'visible';
+         });
+       }
+
+       document.getElementById('addLine').addEventListener('click', function () {
+         if (rowCount() >= 8) return;
+         var row = linesBox.querySelector('.headerLineRow').cloneNode(true);
+         row.querySelector('input').value = '';
+         linesBox.appendChild(row);
+         row.querySelector('input').focus();
+         syncRemoveButtons();
+         scheduleRefresh();
+       });
+
+       linesBox.addEventListener('click', function (e) {
+         if (!e.target.classList.contains('removeLine')) return;
+         if (rowCount() <= 1) return;
+         e.target.closest('.headerLineRow').remove();
+         syncRemoveButtons();
+         scheduleRefresh();
+       });
+
+       syncRemoveButtons();
 
        var sw = document.getElementById('swatches');
        ['#1a6fa8', '#0d4f7c', '#2e7d32', '#b3261e', '#7b1fa2', '#ef6c00', '#00838f', '#37474f']
