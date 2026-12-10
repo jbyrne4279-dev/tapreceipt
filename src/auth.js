@@ -33,6 +33,7 @@ export function issueSession(shopId, actor = {}) {
     s: shopId,
     t: actor.tokenId ?? null,
     l: actor.label ?? null,
+    r: actor.role === 'staff' ? 'staff' : 'owner',
     e: Math.floor(Date.now() / 1000) + MAX_AGE_SECONDS,
   };
   const encoded = Buffer.from(JSON.stringify(body), 'utf8').toString('base64url');
@@ -57,7 +58,16 @@ export function readSession(value) {
     return null;
   }
   if (!body?.s || !body?.e || Number(body.e) * 1000 < Date.now()) return null;
-  return { shopId: body.s, tokenId: body.t ?? null, label: body.l ?? null };
+  // Anything that is not exactly 'owner' is treated as staff. A tampered or
+  // pre-roles cookie therefore lands on the lesser privilege, not the greater
+  // one — except that the signature already makes tampering impossible, so
+  // this only governs sessions issued before roles existed.
+  return {
+    shopId: body.s,
+    tokenId: body.t ?? null,
+    label: body.l ?? null,
+    role: body.r === 'staff' ? 'staff' : 'owner',
+  };
 }
 
 /** Minimal Cookie header parser — avoids a dependency for one header. */
@@ -93,6 +103,26 @@ export function requireShopSession(req, res, next) {
   req.shopId = session.shopId;
   req.actor = session.label ?? 'Owner';
   req.tokenId = session.tokenId ?? null;
+  req.role = session.role ?? 'owner';
+  next();
+}
+
+/**
+ * Everything except the counter lookup. A till assistant needs to check a
+ * receipt for a return; that must not also let them rewrite the branding,
+ * revoke the owner's access or erase the shop.
+ */
+export function requireOwner(req, res, next) {
+  if (req.role !== 'owner') {
+    return res.status(403).send(
+      '<!doctype html><meta charset="utf-8"><title>Not allowed</title>'
+      + '<body style="font-family:system-ui;padding:40px;max-width:420px;margin:0 auto">'
+      + '<h1 style="font-size:19px">Not allowed</h1>'
+      + '<p style="color:#6b8296;font-size:14px">This sign-in can look receipts up for returns, '
+      + 'but cannot change the shop. Ask the owner if you need more.</p>'
+      + `<p><a href="/admin/${encodeURIComponent(req.shopId)}/lookup">Back to lookup</a></p>`,
+    );
+  }
   next();
 }
 

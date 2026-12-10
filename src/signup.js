@@ -91,7 +91,10 @@ export function signupRouter() {
         if (!match) return reject();
 
         await touchToken(match.id);
-        setSessionCookie(res, shopId, { tokenId: match.id, label: match.label });
+        setSessionCookie(res, shopId, { tokenId: match.id, label: match.label, role: match.role });
+        if (match.role === 'staff') {
+          return res.redirect(302, `/admin/${encodeURIComponent(shopId)}/lookup`);
+        }
         await audit(shopId, match.label, 'signed in');
         res.redirect(302, `/admin/${encodeURIComponent(shopId)}`);
       } catch (e) {

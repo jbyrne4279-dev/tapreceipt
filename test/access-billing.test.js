@@ -55,7 +55,7 @@ test('the existing single token becomes the owner, so nobody is locked out', asy
 });
 
 test('a second person can be added and signs in with their own token', async () => {
-  const res = await post('/admin/s1/team', { label: 'Manager Dan' });
+  const res = await post('/admin/s1/team', { label: 'Manager Dan', role: 'owner' });
   assert.equal(res.status, 302);
   const issued = new URL(res.headers.get('location'), base).searchParams.get('issued');
   assert.ok(issued);
@@ -66,7 +66,7 @@ test('a second person can be added and signs in with their own token', async () 
 });
 
 test('revoking a token stops that person signing in, and leaves others working', async () => {
-  const res = await post('/admin/s1/team', { label: 'Manager Dan' });
+  const res = await post('/admin/s1/team', { label: 'Manager Dan', role: 'owner' });
   const issued = new URL(res.headers.get('location'), base).searchParams.get('issued');
   const id = (await listTokens('s1')).find((t) => t.label === 'Manager Dan').id;
 
@@ -85,7 +85,7 @@ test('the last token cannot be revoked, which would lock the shop out forever', 
 });
 
 test('a token is never shown again after it is issued', async () => {
-  const res = await post('/admin/s1/team', { label: 'Manager Dan' });
+  const res = await post('/admin/s1/team', { label: 'Manager Dan', role: 'owner' });
   const issued = new URL(res.headers.get('location'), base).searchParams.get('issued');
   const page = await (await fetch(`${base}/admin/s1/team`, { headers: { cookie } })).text();
   assert.ok(!page.includes(issued));
@@ -94,7 +94,7 @@ test('a token is never shown again after it is issued', async () => {
 /* ------------------------------------------------------- audit log --- */
 
 test('actions are recorded against the person who made them', async () => {
-  const res = await post('/admin/s1/team', { label: 'Manager Dan' });
+  const res = await post('/admin/s1/team', { label: 'Manager Dan', role: 'owner' });
   const issued = new URL(res.headers.get('location'), base).searchParams.get('issued');
   const dan = (await signIn('s1', issued)).cookie;
 

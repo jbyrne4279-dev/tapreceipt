@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseLayout, cleanAlign, cleanLabel, labelFor, alignFor,
-  brandingFingerprint, LABELS, InvalidBranding,
+  brandingFingerprint, LABELS, InvalidBranding, cleanPromoSlot,
 } from '../src/branding.js';
 import { receiptPage } from '../src/views.js';
 
@@ -146,4 +146,56 @@ test('a bad stored alignment cannot reach the style attribute', () => {
   const html = render({ alignShopName: 'right" onload="alert(1)' });
   assert.ok(!/text-align:[^"]*onload/.test(html), 'must not break out of the style attribute');
   assert.ok(!/class="shop" style=/.test(html), 'a bad value falls back to the default');
+});
+
+/* ---------------------------------------------- where the offer sits --- */
+
+const promoAt = (promoSlot) => {
+  const html = render({ promoText: '10% off your next visit', promoSlot });
+  const p = html.indexOf('class="promo"');
+  if (p < 0) return 'missing';
+  const balance = html.indexOf('class="balance"');
+  const count = html.indexOf('class="count"');
+  const acts = html.indexOf('class="acts"');
+  if (p < balance) return 'top';
+  if (p < count) return 'afterTotal';
+  if (p < acts) return 'bottom';
+  return 'off the end';
+};
+
+test('the offer sits above the items unless moved', () => {
+  assert.equal(promoAt(undefined), 'top');
+  assert.equal(promoAt('top'), 'top');
+});
+
+test('the offer can be moved under the total or to the very bottom', () => {
+  assert.equal(promoAt('afterTotal'), 'afterTotal');
+  assert.equal(promoAt('bottom'), 'bottom');
+});
+
+test('the offer appears exactly once wherever it is put', () => {
+  // The three slots are separate places in the template; a mistake there would
+  // print the offer twice rather than fail.
+  for (const slot of ['top', 'afterTotal', 'bottom']) {
+    const html = render({ promoText: '10% off', promoSlot: slot });
+    assert.equal((html.match(/class="promo"/g) ?? []).length, 1, slot);
+  }
+});
+
+test('an unknown slot falls back rather than dropping the offer', () => {
+  // Silently losing a shop's offer is worse than putting it in the usual place.
+  assert.equal(promoAt('nonsense'), 'top');
+  assert.equal(promoAt(''), 'top');
+});
+
+test('no offer text means no offer box in any slot', () => {
+  for (const slot of ['top', 'afterTotal', 'bottom']) {
+    assert.ok(!/class="promo"/.test(render({ promoSlot: slot })));
+  }
+});
+
+test('the default slot stores as nothing', () => {
+  assert.equal(cleanPromoSlot('top'), null);
+  assert.equal(cleanPromoSlot('bottom'), 'bottom');
+  assert.equal(cleanPromoSlot('junk'), null);
 });

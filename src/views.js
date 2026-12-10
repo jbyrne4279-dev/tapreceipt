@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { vatFromGross, headerLinesOf, labelFor, alignFor } from './branding.js';
+import { vatFromGross, headerLinesOf, labelFor, alignFor, PROMO_SLOTS } from './branding.js';
 
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -139,6 +139,11 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
         : `<div class="refund partial">PART REFUNDED — ${money(r.refundedPence, r.currency)} OF ${money(r.amountPence, r.currency)}</div>`;
   }
 
+  // Only the three known slots; an unrecognised stored value falls back to the
+  // built-in position rather than silently dropping the offer off the receipt.
+  const slot = Object.prototype.hasOwnProperty.call(PROMO_SLOTS, branding.promoSlot ?? '')
+    ? branding.promoSlot
+    : 'top';
   const promo = branding.promoText
     ? `<div class="promo"${al('alignPromo')}>${esc(branding.promoText)}${
         branding.promoUrl
@@ -187,7 +192,7 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
          ? `<p class="meta"${al('alignHeader')}>${headerLines.map(esc).join('<br>')}</p>`
          : ''}
      </div>
-     ${promo}
+     ${slot === 'top' ? promo : ''}
      <hr class="rule">
      ${banner}
      <div class="pad">
@@ -202,6 +207,7 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
          </tbody>
        </table>
      </div>
+     ${slot === 'afterTotal' ? promo : ''}
      <hr class="rule">
      <div class="pad mid"${al('alignFooter')}>
        ${branding.hideItemCount
@@ -218,6 +224,7 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
              until ? `<br>Available until ${esc(until)}.` : ''
            }</p>`}
      </div>
+     ${slot === 'bottom' ? promo : ''}
      <hr class="rule">
      <div class="acts">
        <button type="button" id="saveBtn"${preview ? ' disabled' : ''}>Save as image</button>

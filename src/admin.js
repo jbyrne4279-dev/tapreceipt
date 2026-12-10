@@ -54,6 +54,7 @@ import {
   connectionsPage,
   cardsPage,
   mapConfirmPage,
+  lookupPage,
   demoTillPage,
   DEMO_BASKETS,
   settingsPage,
@@ -82,6 +83,7 @@ import {
   setSessionCookie,
   clearSessionCookie,
   requireShopSession,
+  requireOwner,
 } from './auth.js';
 import { loginPage, dashboardPage } from './views-admin.js';
 
@@ -148,7 +150,13 @@ export function adminRouter() {
         return res.status(401).send(loginPage(shopId, 'That access token was not recognised.'));
       }
       await touchToken(match.id);
-      setSessionCookie(res, shopId, { tokenId: match.id, label: match.label });
+      setSessionCookie(res, shopId, { tokenId: match.id, label: match.label, role: match.role });
+      // A staff sign-in lands on the only page it can open. Sending everyone to
+      // the dashboard meant a till assistant's first sight of the product was
+      // "Not allowed".
+      if (match.role === 'staff') {
+        return res.redirect(302, `/admin/${encodeURIComponent(shopId)}/lookup`);
+      }
       await audit(shopId, match.label, 'signed in');
       res.redirect(302, `/admin/${encodeURIComponent(shopId)}`);
     } catch (e) {
@@ -224,7 +232,7 @@ export function adminRouter() {
     res.redirect(302, `/admin/${encodeURIComponent(req.params.shopId)}/login`);
   });
 
-  r.get('/:shopId', requireShopSession, async (req, res, next) => {
+  r.get('/:shopId', requireShopSession, requireOwner, async (req, res, next) => {
     try {
       const shop = await getShop(req.shopId);
       if (!shop) return res.status(404).send('Not found');
@@ -268,7 +276,7 @@ export function adminRouter() {
     }
   });
 
-  r.post('/:shopId/map', requireShopSession, requireActive, async (req, res, next) => {
+  r.post('/:shopId/map', requireShopSession, requireOwner, requireActive, async (req, res, next) => {
     try {
       const { provider, deviceRef, tillId } = req.body ?? {};
       if (!provider || !deviceRef || !ID_RE.test(String(tillId ?? ''))) {
@@ -307,7 +315,7 @@ export function adminRouter() {
 
   /* ------------------------------------------------------ team access --- */
 
-  r.get('/:shopId/team', requireShopSession, async (req, res, next) => {
+  r.get('/:shopId/team', requireShopSession, requireOwner, async (req, res, next) => {
     try {
       const [shop, tokens, log] = await Promise.all([
         getShop(req.shopId), listTokens(req.shopId), listAudit(req.shopId, 50),
@@ -325,12 +333,13 @@ export function adminRouter() {
     }
   });
 
-  r.post('/:shopId/team', requireShopSession, requireActive, async (req, res, next) => {
+  r.post('/:shopId/team', requireShopSession, requireOwner, requireActive, async (req, res, next) => {
     try {
       const label = String(req.body?.label ?? '').trim().slice(0, 40);
       if (!label) return res.status(400).send('Give this person a name.');
       const token = randomBytes(24).toString('base64url');
-      await createToken(req.shopId, label, hashToken(token));
+      await createToken(req.shopId, label, hashToken(token),
+        req.body?.role === 'owner' ? 'owner' : 'staff');
       await audit(req.shopId, req.actor, 'added access', { label });
       // Shown once on the next page; only the hash is stored.
       res.redirect(
@@ -342,7 +351,7 @@ export function adminRouter() {
     }
   });
 
-  r.post('/:shopId/team/:id/revoke', requireShopSession, async (req, res, next) => {
+  r.post('/:shopId/team/:id/revoke', requireShopSession, requireOwner, async (req, res, next) => {
     try {
       const result = await revokeToken(req.shopId, req.params.id);
       if (!result.ok) {
@@ -365,7 +374,7 @@ export function adminRouter() {
 
   /* ---------------------------------------------------------- erasure --- */
 
-  r.post('/:shopId/erase', requireShopSession, async (req, res, next) => {
+  r.post('/:shopId/erase', requireShopSession, requireOwner, async (req, res, next) => {
     try {
       // Typing the id is the guard against a mis-click deleting a live shop.
       if (String(req.body?.confirm ?? '').trim() !== req.shopId) {
@@ -440,7 +449,7 @@ export function adminRouter() {
    * Renders the preview only. Called on every keystroke (debounced), so it
    * stores nothing and forgives half-typed values.
    */
-  r.post('/:shopId/branding/preview', requireShopSession, async (req, res, next) => {
+  r.post('/:shopId/branding/preview', requireShopSession, requireOwner, async (req, res, next) => {
     try {
       const shop = await getShop(req.shopId);
       const branding = parseBrandingForPreview(req.body);
@@ -470,7 +479,7 @@ export function adminRouter() {
 
   /* ------------------------------------------------------ saved styles --- */
 
-  r.post('/:shopId/branding/styles', requireShopSession, requireActive, async (req, res, next) => {
+  r.post('/:shopId/branding/styles', requireShopSession, requireOwner, requireActive, async (req, res, next) => {
     try {
       const name = String(req.body?.styleName ?? '').trim().slice(0, 40);
       if (!name) return res.status(400).send('Give the style a name.');
@@ -486,7 +495,7 @@ export function adminRouter() {
     }
   });
 
-  r.post('/:shopId/branding/styles/:id/apply', requireShopSession, requireActive, async (req, res, next) => {
+  r.post('/:shopId/branding/styles/:id/apply', requireShopSession, requireOwner, requireActive, async (req, res, next) => {
     try {
       const style = await getStyle(req.shopId, req.params.id);
       if (!style) return res.status(404).send('That style no longer exists.');
@@ -498,7 +507,7 @@ export function adminRouter() {
     }
   });
 
-  r.post('/:shopId/branding/styles/:id/delete', requireShopSession, requireActive, async (req, res, next) => {
+  r.post('/:shopId/branding/styles/:id/delete', requireShopSession, requireOwner, requireActive, async (req, res, next) => {
     try {
       const style = await getStyle(req.shopId, req.params.id);
       await deleteStyle(req.shopId, req.params.id);
@@ -509,7 +518,7 @@ export function adminRouter() {
     }
   });
 
-  r.get('/:shopId/branding', requireShopSession, async (req, res, next) => {
+  r.get('/:shopId/branding', requireShopSession, requireOwner, async (req, res, next) => {
     try {
       const applied = typeof req.query.applied === 'string' ? req.query.applied : null;
       const saved = typeof req.query.saved === 'string' ? req.query.saved : null;
@@ -528,7 +537,7 @@ export function adminRouter() {
     }
   });
 
-  r.post('/:shopId/branding', requireShopSession, requireActive, async (req, res, next) => {
+  r.post('/:shopId/branding', requireShopSession, requireOwner, requireActive, async (req, res, next) => {
     try {
       let branding;
       try {
@@ -579,7 +588,7 @@ export function adminRouter() {
 
   /* --------------------------------------------------------- receipts --- */
 
-  r.get('/:shopId/receipts', requireShopSession, async (req, res, next) => {
+  r.get('/:shopId/receipts', requireShopSession, requireOwner, async (req, res, next) => {
     try {
       const shop = await getShop(req.shopId);
       const query = typeof req.query.q === 'string' ? req.query.q.slice(0, 20) : '';
@@ -592,7 +601,7 @@ export function adminRouter() {
     }
   });
 
-  r.get('/:shopId/receipts/:id', requireShopSession, async (req, res, next) => {
+  r.get('/:shopId/receipts/:id', requireShopSession, requireOwner, async (req, res, next) => {
     try {
       if (!UUID_RE.test(req.params.id)) return res.status(404).send('Receipt not found.');
       const { receipt } = await getReceipt(req.params.id);
@@ -609,7 +618,7 @@ export function adminRouter() {
 
   /* ------------------------------------------------------ connections --- */
 
-  r.get('/:shopId/connections', requireShopSession, async (req, res, next) => {
+  r.get('/:shopId/connections', requireShopSession, requireOwner, async (req, res, next) => {
     try {
       const shop = await getShop(req.shopId);
       const configured = await listShopProviders(req.shopId);
@@ -627,7 +636,7 @@ export function adminRouter() {
     }
   });
 
-  r.post('/:shopId/connections/:provider', requireShopSession, requireActive, async (req, res, next) => {
+  r.post('/:shopId/connections/:provider', requireShopSession, requireOwner, requireActive, async (req, res, next) => {
     try {
       const { provider } = req.params;
       const adapter = providers[provider];
@@ -662,7 +671,7 @@ export function adminRouter() {
     }
   });
 
-  r.post('/:shopId/connections/:provider/toggle', requireShopSession, requireActive, async (req, res, next) => {
+  r.post('/:shopId/connections/:provider/toggle', requireShopSession, requireOwner, requireActive, async (req, res, next) => {
     try {
       const current = (await listShopProviders(req.shopId)).find((p) => p.provider === req.params.provider);
       if (!current) return res.status(404).send('Not connected');
@@ -673,7 +682,7 @@ export function adminRouter() {
     }
   });
 
-  r.post('/:shopId/connections/:provider/remove', requireShopSession, requireActive, async (req, res, next) => {
+  r.post('/:shopId/connections/:provider/remove', requireShopSession, requireOwner, requireActive, async (req, res, next) => {
     try {
       await removeShopProvider(req.shopId, req.params.provider);
       await audit(req.shopId, req.actor, 'disconnected provider', { provider: req.params.provider });
@@ -685,7 +694,7 @@ export function adminRouter() {
 
   /* ------------------------------------------------------------ cards --- */
 
-  r.get('/:shopId/cards', requireShopSession, async (req, res, next) => {
+  r.get('/:shopId/cards', requireShopSession, requireOwner, async (req, res, next) => {
     try {
       const shop = await getShop(req.shopId);
       const [mappings, unmapped] = await Promise.all([
@@ -713,6 +722,23 @@ export function adminRouter() {
     }
   });
 
+  /* --------------------------------------------------- counter lookup --- */
+
+  // The one page a staff sign-in can reach. Everything below is owner-only.
+  r.get('/:shopId/lookup', requireShopSession, async (req, res, next) => {
+    try {
+      const shop = await getShop(req.shopId);
+      const query = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 20) : '';
+      const results = query ? await findReceiptsByCode(req.shopId, query) : null;
+      if (query) await audit(req.shopId, req.actor, 'looked up receipt', { query });
+      res.set('Cache-Control', 'no-store').send(
+        lookupPage({ shop, query, results, role: req.role }),
+      );
+    } catch (e) {
+      next(e);
+    }
+  });
+
   /* ------------------------------------------------------ demo till --- */
 
   // 404 rather than 403 for a shop without the flag: a real retailer should
@@ -728,7 +754,7 @@ export function adminRouter() {
     }
   };
 
-  r.get('/:shopId/demo', requireShopSession, requireDemoShop, async (req, res, next) => {
+  r.get('/:shopId/demo', requireShopSession, requireOwner, requireDemoShop, async (req, res, next) => {
     try {
       const [tills, cards] = await Promise.all([listTills(req.shopId), listCards(req.shopId)]);
       for (const t of tills) await issueCard(req.shopId, t);
@@ -751,7 +777,7 @@ export function adminRouter() {
     }
   });
 
-  r.post('/:shopId/demo/sale', requireShopSession, requireDemoShop, async (req, res, next) => {
+  r.post('/:shopId/demo/sale', requireShopSession, requireOwner, requireDemoShop, async (req, res, next) => {
     try {
       const tillId = String(req.body?.tillId ?? '');
       const basket = DEMO_BASKETS[Number(req.body?.basket)];
@@ -778,7 +804,7 @@ export function adminRouter() {
     }
   });
 
-  r.post('/:shopId/cards/replace', requireShopSession, requireActive, async (req, res, next) => {
+  r.post('/:shopId/cards/replace', requireShopSession, requireOwner, requireActive, async (req, res, next) => {
     try {
       const tillId = String(req.body?.tillId ?? '');
       if (!ID_RE.test(tillId)) return res.status(400).send('Invalid till id.');
@@ -796,7 +822,7 @@ export function adminRouter() {
     }
   });
 
-  r.post('/:shopId/cards/unmap', requireShopSession, async (req, res, next) => {
+  r.post('/:shopId/cards/unmap', requireShopSession, requireOwner, async (req, res, next) => {
     try {
       const { provider, deviceRef } = req.body ?? {};
       if (!provider || !deviceRef) return res.status(400).send('Missing terminal.');
@@ -809,7 +835,7 @@ export function adminRouter() {
 
   /* --------------------------------------------------------- settings --- */
 
-  r.get('/:shopId/settings', requireShopSession, async (req, res, next) => {
+  r.get('/:shopId/settings', requireShopSession, requireOwner, async (req, res, next) => {
     try {
       const shop = await getShop(req.shopId);
       res.set('Cache-Control', 'no-store').send(
@@ -824,7 +850,7 @@ export function adminRouter() {
     }
   });
 
-  r.post('/:shopId/settings', requireShopSession, async (req, res, next) => {
+  r.post('/:shopId/settings', requireShopSession, requireOwner, async (req, res, next) => {
     try {
       const n = Number.parseInt(req.body?.claimWindow, 10);
       if (!Number.isFinite(n) || n < 10 || n > 300) {

@@ -64,6 +64,19 @@ export const TOGGLES = {
   hideTime:      { label: 'Date and time' },
 };
 
+/**
+ * Where the offer box sits in the receipt.
+ *
+ * Above the items is the paper-receipt convention and gets read first; below
+ * the total catches someone checking what they paid; at the very bottom is
+ * where supermarket vouchers usually print.
+ */
+export const PROMO_SLOTS = {
+  top: 'Above the items',
+  afterTotal: 'Under the total',
+  bottom: 'At the very bottom',
+};
+
 export class InvalidBranding extends Error {}
 
 const ALIGNMENTS = new Set(['left', 'centre', 'right']);
@@ -93,6 +106,15 @@ export function cleanLabel(raw, key) {
  * which is why the form also sends a marker: without it, a post that simply
  * omits this section would read as "hide everything".
  */
+/** Where the offer sits, or null for the built-in position. */
+export function cleanPromoSlot(raw) {
+  const v = String(raw ?? '').trim();
+  if (!Object.prototype.hasOwnProperty.call(PROMO_SLOTS, v)) return null;
+  // 'top' is the built-in, stored as null so an untouched offer keeps the
+  // fingerprint it had before this field existed.
+  return v === 'top' ? null : v;
+}
+
 export const cleanToggle = (raw) => (raw === '1' || raw === 'on' || raw === true ? null : true);
 
 /** The wording to print for a label, falling back to the built-in. */
@@ -226,6 +248,7 @@ export function parseBranding(body = {}) {
     vatRate: cleanVatRate(body.vatRate),
     logoScale: cleanLogoScale(body.logoScale),
     promoUrl: cleanPromoUrl(body.promoUrl),
+    promoSlot: cleanPromoSlot(body.promoSlot),
     headerLines: parseHeaderLines(body),
     ...parseLayout(body),
   };
@@ -326,6 +349,7 @@ export function parseBrandingForPreview(body = {}) {
     vatRate: safe(() => cleanVatRate(body.vatRate), null),
     logoScale: safe(() => cleanLogoScale(body.logoScale), null),
     promoUrl: safe(() => cleanPromoUrl(body.promoUrl), null),
+    promoSlot: safe(() => cleanPromoSlot(body.promoSlot), null),
     headerLines: safe(() => parseHeaderLines(body), []),
     ...safe(() => parseLayout(body), {}),
   };
@@ -362,7 +386,7 @@ export function previewLogoDataUrl(raw) {
 export function brandingFingerprint(b = {}) {
   const blank = (v) => (v === undefined || v === '' ? null : v);
   const keys = [
-    ...Object.keys(FIELDS), 'logoUrl', 'accentColour', 'vatRate', 'logoScale', 'promoUrl',
+    ...Object.keys(FIELDS), 'logoUrl', 'accentColour', 'vatRate', 'logoScale', 'promoUrl', 'promoSlot',
     ...LAYOUT_KEYS,
   ].sort();
   const flat = keys.map((k) => [k, blank(b?.[k] ?? null)]);

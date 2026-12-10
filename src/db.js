@@ -800,17 +800,17 @@ export async function findToken(shopId, tokenHash) {
     const t = [...mem.tokens.values()].find(
       (x) => x.shop_id === shopId && x.token_hash === tokenHash && !x.revoked_at,
     );
-    return t ? { id: t.id, label: t.label } : null;
+    return t ? { id: t.id, label: t.label, role: t.role ?? 'owner' } : null;
   }
   const { data, error } = await sb
     .from('shop_tokens')
-    .select('id, label, revoked_at')
+    .select('id, label, role, revoked_at')
     .eq('shop_id', shopId)
     .eq('token_hash', tokenHash)
     .is('revoked_at', null)
     .maybeSingle();
   if (error) throw error;
-  return data ? { id: data.id, label: data.label } : null;
+  return data ? { id: data.id, label: data.label, role: data.role ?? 'owner' } : null;
 }
 
 export async function touchToken(id) {
@@ -822,19 +822,20 @@ export async function touchToken(id) {
   await sb.from('shop_tokens').update({ last_used_at: new Date().toISOString() }).eq('id', id);
 }
 
-export async function createToken(shopId, label, tokenHash) {
+export async function createToken(shopId, label, tokenHash, role = 'owner') {
   const id = randomUUID();
+  const safeRole = role === 'staff' ? 'staff' : 'owner';
   if (!sb) {
     mem.tokens.set(id, {
-      id, shop_id: shopId, label, token_hash: tokenHash,
+      id, shop_id: shopId, label, token_hash: tokenHash, role: safeRole,
       created_at: new Date().toISOString(), last_used_at: null, revoked_at: null,
     });
     return { id, label };
   }
   const { data, error } = await sb
     .from('shop_tokens')
-    .insert({ shop_id: shopId, label, token_hash: tokenHash })
-    .select('id, label')
+    .insert({ shop_id: shopId, label, token_hash: tokenHash, role: safeRole })
+    .select('id, label, role')
     .single();
   if (error) throw error;
   return data;
@@ -844,11 +845,12 @@ export async function listTokens(shopId) {
   if (!sb) {
     return [...mem.tokens.values()]
       .filter((t) => t.shop_id === shopId && !t.revoked_at)
-      .map((t) => ({ id: t.id, label: t.label, created_at: t.created_at, last_used_at: t.last_used_at }));
+      .map((t) => ({ id: t.id, label: t.label, role: t.role ?? 'owner',
+                     created_at: t.created_at, last_used_at: t.last_used_at }));
   }
   const { data, error } = await sb
     .from('shop_tokens')
-    .select('id, label, created_at, last_used_at')
+    .select('id, label, role, created_at, last_used_at')
     .eq('shop_id', shopId)
     .is('revoked_at', null)
     .order('created_at');
@@ -858,8 +860,15 @@ export async function listTokens(shopId) {
 
 /** Revokes a token. Refuses to remove the last one, which would lock the shop out. */
 export async function revokeToken(shopId, id) {
+  // Counting all tokens would let the last owner be revoked as long as a staff
+  // token existed — locking the shop out of its own settings for good, since
+  // staff cannot issue tokens.
   const live = await listTokens(shopId);
-  if (live.length <= 1) return { ok: false, reason: 'last_token' };
+  const target = live.find((t) => t.id === id);
+  const owners = live.filter((t) => (t.role ?? 'owner') === 'owner');
+  if (target && (target.role ?? 'owner') === 'owner' && owners.length <= 1) {
+    return { ok: false, reason: 'last_token' };
+  }
   if (!live.some((t) => t.id === id)) return { ok: false, reason: 'not_found' };
 
   if (!sb) {

@@ -2,9 +2,9 @@ import QRCode from 'qrcode';
 import { headerLinesOf } from './branding.js';
 
 import { esc, BASE_CSS, hIcon, cardUrl } from './ui.js';
-import { ALIGNABLE, LABELS, TOGGLES } from './branding.js';
+import { ALIGNABLE, LABELS, TOGGLES, PROMO_SLOTS } from './branding.js';
 
-export const page = (title, shopId, active, body, { demo = false } = {}) => `<!doctype html>
+export const page = (title, shopId, active, body, { demo = false, role = 'owner' } = {}) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
@@ -21,6 +21,10 @@ ${BASE_CSS}
          background:var(--purple-tint);color:#5b1578;padding:2px 8px;border-radius:999px;
          margin-left:7px;vertical-align:1px}
   tr.inUse td{background:var(--purple-wash)}
+  .verdict{display:inline-block;font-size:13px;font-weight:600;padding:4px 11px;border-radius:999px}
+  .verdict.good{background:#e8f5e9;color:#1b5e20}
+  .verdict.warn{background:var(--amber-wash);color:var(--amber-ink)}
+  .verdict.bad{background:var(--red-wash);color:var(--red)}
   .alignRow{display:flex;align-items:center;justify-content:space-between;gap:12px;
             padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}
   .alignRow:last-child{border-bottom:0}
@@ -39,6 +43,9 @@ ${BASE_CSS}
   <h1>${esc(title)}</h1>
   <div class="sub">${esc(shopId)} &middot; <a href="/admin/${encodeURIComponent(shopId)}/logout">Sign out</a></div>
   <nav>
+    ${role === 'staff' ? `
+      <a href="/admin/${encodeURIComponent(shopId)}/lookup" class="${active === 'lookup' ? 'on' : ''}">Receipt lookup</a>
+    ` : `
     <a href="/admin/${encodeURIComponent(shopId)}" class="${active === 'overview' ? 'on' : ''}">Overview</a>
     <a href="/admin/${encodeURIComponent(shopId)}/receipts" class="${active === 'receipts' ? 'on' : ''}">Receipts</a>
     <a href="/admin/${encodeURIComponent(shopId)}/branding" class="${active === 'branding' ? 'on' : ''}">Receipt design</a>
@@ -46,9 +53,11 @@ ${BASE_CSS}
     <a href="/admin/${encodeURIComponent(shopId)}/cards" class="${active === 'cards' ? 'on' : ''}">NFC cards</a>
     <a href="/admin/${encodeURIComponent(shopId)}/team" class="${active === 'team' ? 'on' : ''}">Team</a>
     <a href="/admin/${encodeURIComponent(shopId)}/settings" class="${active === 'settings' ? 'on' : ''}">Settings</a>
+    <a href="/admin/${encodeURIComponent(shopId)}/lookup" class="${active === 'lookup' ? 'on' : ''}">Lookup</a>
     ${demo || active === 'demo'
       ? `<a href="/admin/${encodeURIComponent(shopId)}/demo" class="${active === 'demo' ? 'on' : ''}">Demo till</a>`
       : ''}
+    `}
   </nav>
   ${body}
 </div></body></html>`;
@@ -558,12 +567,22 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
            </div>
 
            <div class="card acc-green"><h2>${hIcon('bolt')}Offer</h2>
-             <p class="hint">A deal or message shown above the items — the part of a paper receipt people actually read.</p>
+             <p class="hint">A deal or message — the part of a paper receipt people actually read.</p>
              <label>Offer or message</label>
              <input name="promoText" value="${v('promoText')}" maxlength="200" placeholder="10% off your next visit with this receipt" style="width:100%;margin-bottom:12px">
              <label>Link <span class="muted">(optional)</span></label>
              <input name="promoUrl" value="${v('promoUrl')}" placeholder="https://yourshop.co.uk/offers" style="width:100%">
-           </div>
+           
+             <label for="promoSlot">Where it sits</label>
+             <div class="seg" id="promoSlot" style="margin-bottom:4px">
+               ${Object.entries(PROMO_SLOTS).map(([value, label]) => {
+                 const on = (branding.promoSlot ?? 'top') === value;
+                 return `<label class="${on ? 'on' : ''}">
+                   <input type="radio" name="promoSlot" value="${esc(value)}" ${on ? 'checked' : ''}>
+                   ${esc(label)}</label>`;
+               }).join('')}
+             </div>
+</div>
 
            <div class="card acc-purple"><h2>${hIcon('book')}Small print</h2>
              <label>Returns policy</label>
@@ -777,6 +796,7 @@ export function teamPage({ shop, tokens, log, actor, issued, issuedLabel, error 
     .map(
       (t) => `<tr>
         <td><strong>${esc(t.label)}</strong>${t.label === actor ? ' <span class="muted">(you)</span>' : ''}</td>
+        <td class="muted">${(t.role ?? 'owner') === 'staff' ? 'Receipt lookup' : 'Everything'}</td>
         <td class="muted">${t.last_used_at ? esc(when(t.last_used_at)) : 'Never used'}</td>
         <td style="text-align:right">
           <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/team/${esc(t.id)}/revoke"
@@ -821,11 +841,19 @@ export function teamPage({ shop, tokens, log, actor, issued, issuedLabel, error 
        <p class="hint">Each person gets their own token, so someone leaving means revoking theirs
        rather than changing a password everybody shares. Actions below are recorded against the
        name on the token used.</p>
-       <table><thead><tr><th>Name</th><th>Last used</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+       <table><thead><tr><th>Name</th><th>Can do</th><th>Last used</th><th></th></tr></thead>
+       <tbody>${rows}</tbody></table>
        <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/team" class="row" style="margin-top:16px">
-         <input name="label" placeholder="Manager Dan" required maxlength="40" style="width:220px">
+         <input name="label" placeholder="Manager Dan" required maxlength="40" style="width:200px">
+         <select name="role">
+           <option value="staff">Receipt lookup only</option>
+           <option value="owner">Everything</option>
+         </select>
          <button type="submit">Add person</button>
        </form>
+       <p class="hint" style="margin:12px 0 0">Give till staff <strong>receipt lookup only</strong>.
+       They can check a receipt during a return, and nothing else — not the sales list, not the
+       settings, not other people's access.</p>
      </div>
 
      <div class="card acc-blue"><h2>${hIcon('book')}Activity</h2>
@@ -1018,4 +1046,68 @@ export function demoTillPage({ shop, tills, windowSeconds, lastSale = null, base
        </tbody></table>
      </div>`,
     { demo: true });
+}
+
+/* ------------------------------------------------- counter lookup --- */
+
+/**
+ * What a till assistant needs during a return, and nothing else.
+ *
+ * Deliberately not the full receipts list: the person at the counter should be
+ * able to check the receipt in front of them without being able to read every
+ * sale the shop has ever taken, or change anything.
+ */
+export function lookupPage({ shop, query = '', results = null, role = 'owner', notice }) {
+  const money = (p) => `£${(p / 100).toFixed(2)}`;
+  const when = (iso) => new Date(iso).toLocaleString('en-GB',
+    { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/London' });
+
+  const verdict = (r) => {
+    if (r.refundedPence >= r.amountPence && r.refundedPence > 0) {
+      return `<span class="verdict bad">Already refunded in full</span>`;
+    }
+    if (r.refundedPence > 0) {
+      return `<span class="verdict warn">Part refunded — ${esc(money(r.refundedPence))} of ${esc(money(r.amountPence))}</span>`;
+    }
+    return `<span class="verdict good">Valid — not refunded</span>`;
+  };
+
+  const body = results === null
+    ? ''
+    : results.length === 0
+      ? `<div class="card acc-red">
+           <h2>${hIcon('shield')}No receipt with that number</h2>
+           <p class="muted" style="margin:0">Check the number on the customer's receipt. It is
+           eight characters with a dash in the middle, like <code>8K4M-PQ2T</code>. If it still
+           does not match, the receipt is not from this shop.</p>
+         </div>`
+      : results.map((r) => `
+          <div class="card ${r.refundedPence > 0 ? 'acc-amber' : 'acc-ok'}">
+            <h2>${hIcon('receipt')}${esc(r.code ?? 'Receipt')}</h2>
+            <p style="margin:0 0 6px">${verdict(r)}</p>
+            <p style="font-size:26px;font-weight:700;margin:0 0 2px">${esc(money(r.amountPence))}</p>
+            <p class="muted" style="margin:0 0 14px">${esc(when(r.createdAt))} &middot; ${esc(r.tillId)}</p>
+            ${r.items?.length
+              ? `<table><tbody>${r.items.map((i) => `<tr>
+                   <td style="width:34px">${esc(i.qty)}</td><td>${esc(i.name)}</td>
+                   <td style="text-align:right">${esc(money(i.unitPence * i.qty))}</td></tr>`).join('')}
+                 </tbody></table>`
+              : '<p class="muted" style="margin:0">This sale has no itemised lines — the total only.</p>'}
+          </div>`).join('');
+
+  return page('Receipt lookup', shop.shopId, 'lookup',
+    `${notice ? `<div class="ok">${esc(notice)}</div>` : ''}
+     <div class="card acc-blue">
+       <h2>${hIcon('question')}Check a receipt</h2>
+       <p class="hint">For returns. Type the number printed on the customer's receipt.</p>
+       <form method="get" class="row">
+         <input name="q" value="${esc(query)}" maxlength="20" autofocus
+                autocapitalize="characters" autocorrect="off" spellcheck="false"
+                placeholder="8K4M-PQ2T" style="flex:1;min-width:150px;font-size:17px;
+                letter-spacing:1px;text-transform:uppercase">
+         <button type="submit">Check</button>
+       </form>
+     </div>
+     ${body}`,
+    { role });
 }
