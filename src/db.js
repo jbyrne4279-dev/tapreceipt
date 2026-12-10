@@ -302,18 +302,18 @@ export async function getShop(shopId) {
     const s = mem.shops.get(shopId);
     return s
       ? { shopId: s.shop_id, name: s.name, adminTokenHash: s.admin_token_hash,
-          demoMode: Boolean(s.demo_mode) }
+          demoMode: Boolean(s.demo_mode), subdomain: s.subdomain ?? null }
       : null;
   }
   const { data, error } = await sb
     .from('shops')
-    .select('shop_id, name, admin_token_hash, demo_mode')
+    .select('shop_id, name, admin_token_hash, demo_mode, subdomain')
     .eq('shop_id', shopId)
     .maybeSingle();
   if (error) throw error;
   return data
     ? { shopId: data.shop_id, name: data.name, adminTokenHash: data.admin_token_hash,
-        demoMode: Boolean(data.demo_mode) }
+        demoMode: Boolean(data.demo_mode), subdomain: data.subdomain ?? null }
     : null;
 }
 
@@ -1302,4 +1302,49 @@ export async function recentItemCoverage(shopId, limit = 25) {
   if (!real.length) return null;
   const withItems = real.filter((r) => Array.isArray(r.items) && r.items.length).length;
   return { total: real.length, withItems, providers: [...new Set(real.map((r) => r.provider))] };
+}
+
+/* ------------------------------------------------------ subdomains --- */
+
+/** The shop that owns a subdomain, or null. */
+export async function shopBySubdomain(subdomain) {
+  if (!subdomain) return null;
+  if (!sb) {
+    const s = [...mem.shops.values()].find((x) => x.subdomain === subdomain);
+    return s ? s.shop_id : null;
+  }
+  const { data, error } = await sb
+    .from('shops').select('shop_id').eq('subdomain', subdomain).maybeSingle();
+  if (error) throw error;
+  return data?.shop_id ?? null;
+}
+
+/**
+ * Claims a subdomain for a shop.
+ *
+ * The unique index decides, not a check followed by an update: two shops
+ * saving the same name at once would both pass a check and the second would
+ * silently steal the first's cards.
+ */
+export async function setSubdomain(shopId, subdomain) {
+  if (!sb) {
+    const taken = [...mem.shops.values()]
+      .some((x) => x.subdomain === subdomain && x.shop_id !== shopId);
+    if (subdomain && taken) return { ok: false, reason: 'taken' };
+    const s = mem.shops.get(shopId);
+    if (s) s.subdomain = subdomain;
+    return { ok: true };
+  }
+  const { error } = await sb.from('shops').update({ subdomain }).eq('shop_id', shopId);
+  if (error) {
+    if (error.code === '23505') return { ok: false, reason: 'taken' };
+    throw error;
+  }
+  return { ok: true };
+}
+
+/** Test-only: sets a subdomain on an in-memory shop. */
+export function _setSubdomain(shopId, subdomain) {
+  const s = mem.shops.get(shopId);
+  if (s) s.subdomain = subdomain;
 }

@@ -235,7 +235,7 @@ export async function cardsPage({ shop, mappings, unmapped, cards = [], baseUrl,
 
 /* -------------------------------------------------------- settings --- */
 
-export function settingsPage({ shop, claimWindow, notice, error }) {
+export function settingsPage({ shop, claimWindow, rootDomain = null, notice, error }) {
   return page(
     shop.name,
     shop.shopId,
@@ -259,6 +259,26 @@ export function settingsPage({ shop, claimWindow, notice, error }) {
          <tr><td class="muted">Shop id</td><td><code>${esc(shop.shopId)}</code></td></tr>
        </tbody></table>
      </div>
+
+     ${rootDomain ? `
+     <div class="card acc-blue"><h2>${hIcon('card')}Your own web address</h2>
+       <p class="hint">When a customer taps a card, their phone shows the web address and nothing
+       else &mdash; no shop name, no logo. Your own name there is what makes it look like you
+       rather than a stranger's link, and it is the single biggest thing you can do to get more
+       people tapping.</p>
+       <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/settings/subdomain" class="row">
+         <input name="subdomain" value="${esc(shop.subdomain ?? '')}" maxlength="32"
+                placeholder="${esc(shop.shopId)}" pattern="[a-z0-9-]{3,32}"
+                autocapitalize="none" autocorrect="off" spellcheck="false" style="width:190px">
+         <span class="muted">.${esc(rootDomain)}</span>
+         <button type="submit">Save</button>
+       </form>
+       <p class="hint" style="margin:12px 0 0">
+         ${shop.subdomain
+           ? `Your cards currently point at <code>${esc(shop.subdomain)}.${esc(rootDomain)}</code>.
+              Changing this means re-writing every card, so the old address stops working.`
+           : 'Until you set one, cards point at the service address.'}</p>
+     </div>` : ''}
 
      <div class="card acc-blue"><h2>${hIcon('shield')}Data retention</h2>
        <p class="hint" style="margin-bottom:0">Receipts are available for 30 days, then deleted

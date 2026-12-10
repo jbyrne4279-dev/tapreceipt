@@ -10,6 +10,7 @@ import {
   revokeCard,
   listCollisions,
   recentItemCoverage,
+  setSubdomain,
   listUnmappedDevices,
   listShopProviders,
   listRecentReceipts,
@@ -85,6 +86,7 @@ import {
   requireShopSession,
   requireOwner,
 } from './auth.js';
+import { hostForShop, cleanSubdomain, InvalidSubdomain, rootDomain } from './hosts.js';
 import { loginPage, dashboardPage } from './views-admin.js';
 
 const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
@@ -111,6 +113,21 @@ export function adminRouter() {
     if (configured) return configured;
     if (req?.get?.('host')) return `${req.protocol}://${req.get('host')}`;
     return '';
+  };
+
+  /**
+   * The base URL for a shop's customer-facing links.
+   *
+   * Only the card and QR URLs move to the shop's own subdomain. Webhook URLs
+   * and dashboard links stay on the service host: a provider's webhook
+   * configuration should not break because a shop renamed itself.
+   */
+  const shopBaseUrl = (req, shop) => {
+    const service = baseUrl(req);
+    const host = hostForShop(shop, null);
+    if (!host) return service;
+    const protocol = service.startsWith('http://') ? 'http' : 'https';
+    return `${protocol}://${host}`;
   };
 
   /**
@@ -267,7 +284,7 @@ export function adminRouter() {
           quietHours,
           billing,
           daily,
-          baseUrl: baseUrl(req),
+          baseUrl: shopBaseUrl(req, shop),
           notice: req.query.mapped ? `Mapped to ${req.query.mapped}.` : null,
         }),
       );
@@ -373,6 +390,40 @@ export function adminRouter() {
   });
 
   /* ---------------------------------------------------------- erasure --- */
+
+  r.post('/:shopId/settings/subdomain', requireShopSession, requireOwner, requireActive,
+    async (req, res, next) => {
+      try {
+        const shop = await getShop(req.shopId);
+        const back = `/admin/${encodeURIComponent(req.shopId)}/settings`;
+        let wanted;
+        try {
+          wanted = cleanSubdomain(req.body?.subdomain);
+        } catch (e) {
+          if (!(e instanceof InvalidSubdomain)) throw e;
+          return res.status(400).send(settingsPage({
+            shop, claimWindow: await getClaimWindowSeconds(req.shopId),
+            rootDomain: rootDomain() || null, error: e.message,
+          }));
+        }
+        const result = await setSubdomain(req.shopId, wanted);
+        if (!result.ok) {
+          return res.status(409).send(settingsPage({
+            shop, claimWindow: await getClaimWindowSeconds(req.shopId),
+            rootDomain: rootDomain() || null,
+            error: 'Another shop already uses that name. Please choose another.',
+          }));
+        }
+        await audit(req.shopId, req.actor, 'changed web address', { subdomain: wanted });
+        res.redirect(302, `${back}?ok=${encodeURIComponent(
+          wanted
+            ? `Cards now point at ${wanted}.${rootDomain()}. Re-write every card — the old address stops working.`
+            : 'Cards now point at the service address.',
+        )}`);
+      } catch (e) {
+        next(e);
+      }
+    });
 
   r.post('/:shopId/erase', requireShopSession, requireOwner, async (req, res, next) => {
     try {
@@ -713,7 +764,7 @@ export function adminRouter() {
         mappings,
         unmapped,
         cards,
-        baseUrl: baseUrl(req),
+        baseUrl: shopBaseUrl(req, shop),
         notice: req.query.ok ? String(req.query.ok).slice(0, 120) : null,
       });
       res.set('Cache-Control', 'no-store').send(html);
@@ -763,7 +814,7 @@ export function adminRouter() {
         tills,
         cards: cards.length ? cards : await listCards(req.shopId),
         windowSeconds: await getClaimWindowSeconds(req.shopId),
-        baseUrl: baseUrl(req),
+        baseUrl: shopBaseUrl(req, req.demoShop),
         lastSale: req.query.at
           ? {
               tillId: String(req.query.till ?? ''),
@@ -842,6 +893,7 @@ export function adminRouter() {
         settingsPage({
           shop,
           claimWindow: await getClaimWindowSeconds(req.shopId),
+          rootDomain: rootDomain() || null,
           notice: req.query.ok ? String(req.query.ok).slice(0, 120) : null,
         }),
       );

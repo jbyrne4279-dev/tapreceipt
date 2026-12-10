@@ -6,6 +6,7 @@ import {
   noteUnmappedDevice,
   getCard,
   detectCollision,
+  shopBySubdomain,
   insertReceipt,
   claimLatestForTill,
   getReceipt,
@@ -20,6 +21,7 @@ import { checkClaim, recordMiss, recordHit } from './claimguard.js';
 import { rateLimit } from './ratelimit.js';
 import { receiptPage, messagePage } from './views.js';
 import { adminRouter } from './admin.js';
+import { shopFromHost } from './hosts.js';
 import { signupRouter } from './signup.js';
 
 const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
@@ -163,6 +165,17 @@ export function createApp() {
     async (req, res, next) => {
       try {
         const { shopId, cardId } = req.params;
+
+        // On a shop subdomain, the host must agree with the path. Serving one
+        // shop's card from another's hostname would show a customer the wrong
+        // shop's name in the banner and then open a different shop's receipt.
+        const hostShop = shopFromHost(req.get('host'));
+        if (hostShop) {
+          const owner = await shopBySubdomain(hostShop);
+          if (owner && owner !== shopId) {
+            return res.status(404).send(messagePage('Not found', 'This card is not recognised.'));
+          }
+        }
         let { tillId } = req.params;
         if (!ID_RE.test(shopId) || !ID_RE.test(tillId)) {
           return res.status(404).send(messagePage('Not found', 'This card is not recognised.'));
