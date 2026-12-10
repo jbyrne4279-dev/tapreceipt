@@ -1,8 +1,11 @@
 import express from 'express';
 import { randomBytes } from 'node:crypto';
-import { createShop, shopIdExists } from './db.js';
+import { createShop, shopIdExists, findToken, touchToken, audit } from './db.js';
 import { hashToken, setSessionCookie } from './auth.js';
-import { landingPage, signupPage, signupDonePage, privacyPage, termsPage } from './views-public.js';
+import {
+  landingPage, signupPage, signupDonePage, privacyPage, termsPage,
+  loginPortalPage, supportPage, recoverStartPage,
+} from './views-public.js';
 import { rateLimit } from './ratelimit.js';
 
 /** "Mike's Corner Shop!" -> "mikes-corner-shop" */
@@ -45,6 +48,57 @@ export function signupRouter() {
   r.get('/signup', (_req, res) => res.send(signupPage()));
   r.get('/privacy', (_req, res) => res.send(privacyPage()));
   r.get('/terms', (_req, res) => res.send(termsPage()));
+  r.get('/support', (_req, res) =>
+    res.send(supportPage({ supportEmail: (process.env.SUPPORT_EMAIL ?? '').trim() || null })));
+
+  /* ------------------------------------------------ sign-in portal --- */
+
+  const SHOP_ID_RE = /^[a-z0-9][a-z0-9-]{0,59}$/;
+
+  r.get('/login', (_req, res) => res.set('Cache-Control', 'no-store').send(loginPortalPage()));
+
+  // Recovery needs a shop id, so ask for one rather than leaving the sign-in
+  // page telling people to go and find it themselves.
+  r.get('/recover', (req, res) => {
+    const shop = String(req.query?.shop ?? '').trim().toLowerCase().slice(0, 60);
+    if (!shop) return res.send(recoverStartPage());
+    if (!SHOP_ID_RE.test(shop)) {
+      return res.status(400).send(recoverStartPage({ error: 'That is not a valid shop id.' }));
+    }
+    res.redirect(302, `/admin/${encodeURIComponent(shop)}/recover`);
+  });
+
+  // Rate limited by IP: unlike the per-shop page, this one can be reached
+  // without knowing any shop id, so it is the obvious thing to point a script at.
+  r.post(
+    '/login',
+    rateLimit({ windowMs: 15 * 60 * 1000, max: 10 }),
+    async (req, res, next) => {
+      try {
+        // Capped before it is echoed back into the page: maxlength on the input
+        // is a convenience for the browser, not a constraint on the request.
+        const shopId = String(req.body?.shopId ?? '').trim().toLowerCase().slice(0, 60);
+        const token = String(req.body?.token ?? '');
+
+        // One message for every failure. Distinguishing "no such shop" from
+        // "wrong token" would let anyone enumerate the shops on the service.
+        const reject = () =>
+          res.status(401).set('Cache-Control', 'no-store')
+            .send(loginPortalPage({ shopId, error: 'That shop id and token were not recognised.' }));
+
+        if (!SHOP_ID_RE.test(shopId) || !token) return reject();
+        const match = await findToken(shopId, hashToken(token));
+        if (!match) return reject();
+
+        await touchToken(match.id);
+        setSessionCookie(res, shopId, { tokenId: match.id, label: match.label });
+        await audit(shopId, match.label, 'signed in');
+        res.redirect(302, `/admin/${encodeURIComponent(shopId)}`);
+      } catch (e) {
+        next(e);
+      }
+    },
+  );
 
   r.post(
     '/signup',

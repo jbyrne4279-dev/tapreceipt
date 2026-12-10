@@ -138,7 +138,7 @@ test('tile numbers stay in text ink rather than the tile hue', async () => {
   // A coloured number loses contrast and makes the figure harder to read; the
   // icon beside it carries the identity instead.
   const html = await dash();
-  assert.match(html, /\.tile \.n\{[^}]*color:#0a1f3c/);
+  assert.match(html, /\.tile \.n\{[^}]*color:var\(--ink\)/);
 });
 
 test('sections are accented by what they are about, not for variety', async () => {

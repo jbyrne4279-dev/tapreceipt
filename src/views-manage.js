@@ -1,8 +1,7 @@
 import QRCode from 'qrcode';
 import { headerLinesOf } from './branding.js';
 
-const esc = (s) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+import { esc, BASE_CSS, hIcon } from './ui.js';
 
 export const page = (title, shopId, active, body) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -10,39 +9,13 @@ export const page = (title, shopId, active, body) => `<!doctype html>
 <meta name="robots" content="noindex">
 <title>${esc(title)} — TapReceipt</title>
 <style>
-  *{box-sizing:border-box}
-  body{margin:0;background:#eaf4fb;font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#0a1f3c}
+${BASE_CSS}
   .wrap{max-width:900px;margin:0 auto;padding:22px 16px 72px}
-  nav{display:flex;gap:4px;margin:14px 0 22px;flex-wrap:wrap}
-  nav a{padding:8px 15px;border-radius:9px;text-decoration:none;color:#3d5a73;font-size:14px;font-weight:500}
-  nav a.on{background:#1a6fa8;color:#fff}
-  nav a:hover:not(.on){background:#dceaf5}
-  h1{font-size:20px;margin:0 0 2px}
-  .sub{color:#6b8296;font-size:13px}
-  .card{background:#fff;border-radius:14px;box-shadow:0 4px 18px rgba(13,79,124,.08);padding:20px 22px;margin-bottom:18px}
-  .card h2{font-size:13px;text-transform:uppercase;letter-spacing:1.2px;color:#1a6fa8;margin:0 0 6px}
-  .card p.hint{color:#6b8296;font-size:13.5px;margin:0 0 16px}
-  table{width:100%;border-collapse:collapse;font-size:14px}
-  td,th{text-align:left;padding:10px 0;border-bottom:1px solid #eef3f7;vertical-align:middle}
-  th{font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:#90a4ae;font-weight:600}
-  code{background:#f2f7fb;padding:3px 7px;border-radius:5px;font-size:12.5px;word-break:break-all}
-  input,select{font:inherit;padding:8px 10px;border:1px solid #cfdce6;border-radius:8px;background:#fff}
-  button{font:inherit;padding:8px 16px;border:0;border-radius:8px;background:#1a6fa8;color:#fff;cursor:pointer}
-  button:hover{background:#15587f}
-  button.ghost{background:#eef3f7;color:#3d5a73}
-  button.ghost:hover{background:#dce7ef}
-  button.danger{background:#fdecea;color:#b3261e}
-  button.danger:hover{background:#f9d9d5}
-  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-  .muted{color:#6b8296;font-size:13px}
-  .ok{background:#e8f5e9;color:#1b5e20;padding:11px 15px;border-radius:9px;font-size:14px;margin-bottom:16px}
-  .err{background:#fdecea;color:#b3261e;padding:11px 15px;border-radius:9px;font-size:14px;margin-bottom:16px}
   .cardgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px}
   .nfc{background:#f7fbff;border:1px solid #e3eef7;border-radius:12px;padding:16px;text-align:center}
   .nfc .till{font-weight:700;font-size:15px;margin-bottom:10px}
   .nfc svg{width:150px;height:150px}
-  .nfc .url{font-size:11px;color:#6b8296;word-break:break-all;margin-top:10px}
-  a{color:#1a6fa8}
+  .nfc .url{font-size:11px;color:var(--ink-mute);word-break:break-all;margin-top:10px}
 </style></head><body><div class="wrap">
   <h1>${esc(title)}</h1>
   <div class="sub">${esc(shopId)} &middot; <a href="/admin/${encodeURIComponent(shopId)}/logout">Sign out</a></div>
@@ -114,7 +87,7 @@ export function connectionsPage({ shop, configured, catalogue, baseUrl, notice, 
         ? `<p class="hint" style="margin:0 0 12px;color:#8a5a00">${esc(p.authNote)}</p>`
         : '';
 
-      return `<div class="card">
+      return `<div class="card acc-green">
         <div class="row" style="justify-content:space-between">
           <div><strong style="font-size:15px">${esc(p.label)}</strong> &nbsp; ${status}</div>
           <div class="row">${actions}</div>
@@ -137,7 +110,7 @@ export function connectionsPage({ shop, configured, catalogue, baseUrl, notice, 
     shop.shopId,
     'connections',
     `${flash(notice, error)}
-     <div class="card"><h2>Payment connections</h2>
+     <div class="card acc-green"><h2>${hIcon('plug')}Payment connections</h2>
        <p class="hint" style="margin-bottom:0">TapReceipt needs to hear from whatever takes the payment.
        Connect each system you use, then paste its webhook URL into that system's dashboard.
        Secrets are write-only here: once saved they're never shown again.</p>
@@ -200,19 +173,19 @@ export async function cardsPage({ shop, mappings, unmapped, baseUrl, notice, err
     shop.shopId,
     'cards',
     `${flash(notice, error)}
-     <div class="card"><h2>New terminals</h2>
+     <div class="card acc-amber"><h2>${hIcon('plug')}New terminals</h2>
        <p class="hint">A terminal shows up here the first time it reports a payment, so you never
        have to hunt for a device ID.</p>
        ${waiting}
      </div>
 
-     <div class="card"><h2>Encode your cards</h2>
+     <div class="card acc-blue"><h2>${hIcon('card')}Encode your cards</h2>
        <p class="hint">Write this URL to the NFC card for that till, using any NFC writer app.
        The QR code is the same link, so you can test without a card.</p>
        ${qrs.length ? `<div class="cardgrid">${qrs.join('')}</div>` : '<p class="muted" style="margin:0">No tills yet.</p>'}
      </div>
 
-     <div class="card"><h2>Linked terminals</h2>
+     <div class="card acc-blue"><h2>${hIcon('card')}Linked terminals</h2>
        <table><thead><tr><th>Till</th><th>Provider</th><th>Terminal</th><th></th></tr></thead>
        <tbody>${mapRows}</tbody></table>
      </div>`,
@@ -227,7 +200,7 @@ export function settingsPage({ shop, claimWindow, notice, error }) {
     shop.shopId,
     'settings',
     `${flash(notice, error)}
-     <div class="card"><h2>Receipt collection window</h2>
+     <div class="card acc-blue"><h2>${hIcon('receipt')}Receipt collection window</h2>
        <p class="hint">How long after a payment a customer can still tap for that receipt.
        Shorter is safer: the card URL is printed on the counter, so a long window gives
        someone else more chance to open a receipt that isn't theirs. Most shops should
@@ -239,20 +212,20 @@ export function settingsPage({ shop, claimWindow, notice, error }) {
        </form>
      </div>
 
-     <div class="card"><h2>Shop</h2>
+     <div class="card acc-blue"><h2>${hIcon('cog')}Shop</h2>
        <table><tbody>
          <tr><td class="muted">Name</td><td>${esc(shop.name)}</td></tr>
          <tr><td class="muted">Shop id</td><td><code>${esc(shop.shopId)}</code></td></tr>
        </tbody></table>
      </div>
 
-     <div class="card"><h2>Data retention</h2>
+     <div class="card acc-blue"><h2>${hIcon('shield')}Data retention</h2>
        <p class="hint" style="margin-bottom:0">Receipts are available for 30 days, then deleted
        outright rather than hidden. After that neither you nor the customer can retrieve them,
        which is what the <a href="/privacy">privacy notice</a> promises.</p>
      </div>
 
-     <div class="card" style="border-left:4px solid #b3261e"><h2>Erase this shop</h2>
+     <div class="card acc-red"><h2>${hIcon('shield')}Erase this shop</h2>
        <p class="hint">Deletes the shop, every receipt, your connections, till mappings and logo.
        Customer receipt links stop working immediately. This is the erasure route required under
        UK GDPR, and it cannot be undone.</p>
@@ -310,7 +283,7 @@ export function receiptsListPage({ shop, receipts, query }) {
     shop.name,
     shop.shopId,
     'receipts',
-    `<div class="card"><h2>Receipts</h2>
+    `<div class="card acc-blue"><h2>${hIcon('receipt')}Receipts</h2>
        <p class="hint">Every receipt carries a code the customer can read out. Search for it here.</p>
        <form method="get" class="row" style="margin-bottom:16px">
          <input name="q" value="${esc(query ?? '')}" placeholder="Receipt code, e.g. K7F2-9QX4"
@@ -349,8 +322,8 @@ export async function receiptDetailPage({ shop, receipt, baseUrl }) {
     shop.name,
     shop.shopId,
     'receipts',
-    `<div class="card">
-       <h2>Receipt</h2>
+    `<div class="card acc-blue">
+       <h2>${hIcon('receipt')}Receipt</h2>
        <table><tbody>
          <tr><td class="muted" style="width:170px">Receipt no.</td><td><code>${esc(r.code ?? '—')}</code></td></tr>
          <tr><td class="muted">Issued</td><td>${esc(when(r.createdAt))}</td></tr>
@@ -363,7 +336,7 @@ export async function receiptDetailPage({ shop, receipt, baseUrl }) {
        </tbody></table>
      </div>
 
-     <div class="card"><h2>What the customer sees</h2>
+     <div class="card acc-purple"><h2>${hIcon('brush')}What the customer sees</h2>
        <table><tbody>${items}
          <tr><td style="font-weight:700;padding-top:12px">Total</td>
              <td style="text-align:right;font-weight:700;padding-top:12px">${money2(r.amountPence, r.currency)}</td></tr>
@@ -374,7 +347,7 @@ export async function receiptDetailPage({ shop, receipt, baseUrl }) {
          Opening it does not consume anyone's tap.</p>
      </div>
 
-     <div class="card"><h2>Customer missed the tap?</h2>
+     <div class="card acc-amber"><h2>${hIcon('bolt')}Customer missed the tap?</h2>
        <p class="hint">Show them this code to scan. It opens the same receipt, and works after the
        tap window has closed — so a customer who was too slow at the till still gets their receipt.</p>
        <div class="nfc" style="max-width:220px">${qrSvg}</div>
@@ -396,7 +369,7 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
     `${flash(notice, error)}
      <div style="display:grid;grid-template-columns:1fr 420px;gap:20px;align-items:start" class="split">
        <div>
-         <div class="card"><h2>Saved styles</h2>
+         <div class="card acc-purple"><h2>${hIcon('brush')}Saved styles</h2>
            <p class="hint">Keep more than one look — a everyday one and a Christmas one, say — and
            switch between them. Applying a style replaces what customers see straight away.</p>
            ${
@@ -424,7 +397,7 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
          </div>
 
          <form method="post" action="/admin/${encodeURIComponent(shop.shopId)}/branding" id="brandingForm">
-           <div class="card"><h2>Header</h2>
+           <div class="card acc-purple"><h2>${hIcon('brush')}Header</h2>
              <p class="hint">What sits at the top of every receipt, like the letterhead on a paper one.</p>
              <label>Logo</label>
              <div id="drop" tabindex="0" role="button"
@@ -481,7 +454,7 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
              </div>
            </div>
 
-           <div class="card"><h2>VAT</h2>
+           <div class="card acc-green"><h2>${hIcon('pound')}VAT</h2>
              <p class="hint">UK prices include VAT, so this is shown as the amount already inside the total.</p>
              <label>VAT rate %</label>
              <input name="vatRate" value="${v('vatRate')}" placeholder="20" style="width:110px;margin-bottom:12px">
@@ -489,7 +462,7 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
              <input name="vatNumber" value="${v('vatNumber')}" maxlength="30" placeholder="GB123456789" style="width:100%">
            </div>
 
-           <div class="card"><h2>Offer</h2>
+           <div class="card acc-green"><h2>${hIcon('bolt')}Offer</h2>
              <p class="hint">A deal or message shown above the items — the part of a paper receipt people actually read.</p>
              <label>Offer or message</label>
              <input name="promoText" value="${v('promoText')}" maxlength="200" placeholder="10% off your next visit with this receipt" style="width:100%;margin-bottom:12px">
@@ -497,7 +470,7 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
              <input name="promoUrl" value="${v('promoUrl')}" placeholder="https://yourshop.co.uk/offers" style="width:100%">
            </div>
 
-           <div class="card"><h2>Small print</h2>
+           <div class="card acc-purple"><h2>${hIcon('book')}Small print</h2>
              <label>Returns policy</label>
              <input name="returnsPolicy" value="${v('returnsPolicy')}" maxlength="300" placeholder="Returns accepted within 28 days with this receipt." style="width:100%;margin-bottom:12px">
              <label>Thank-you message</label>
@@ -507,8 +480,8 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
          </form>
        </div>
 
-       <div class="card" style="position:sticky;top:16px">
-         <h2>Preview <span id="previewState" class="muted" style="text-transform:none;letter-spacing:0;font-weight:400"></span></h2>
+       <div class="card acc-purple" style="position:sticky;top:16px">
+         <h2>${hIcon('brush')}Preview <span id="previewState" class="muted" style="text-transform:none;letter-spacing:0;font-weight:400"></span></h2>
          <p class="hint">A sample sale, shown exactly as a customer would see it. Updates as you
          type — nothing is saved until you press Save branding.</p>
          <iframe srcdoc="${esc(previewHtml)}" style="width:100%;height:560px;border:1px solid #e3eef7;border-radius:10px;background:#eaf4fb"
@@ -721,7 +694,7 @@ export function teamPage({ shop, tokens, log, actor, issued, issuedLabel, error 
     `${flash(null, error)}
      ${
        issued
-         ? `<div class="card" style="border-left:4px solid #43a047">
+         ? `<div class="card acc-ok">
               <h2>Access token for ${esc(issuedLabel ?? 'the new person')}</h2>
               <div style="background:#0d2137;color:#7fd4ff;padding:14px 16px;border-radius:9px;
                           font-family:ui-monospace,Menlo,monospace;font-size:15px;word-break:break-all">${esc(issued)}</div>
@@ -731,7 +704,7 @@ export function teamPage({ shop, tokens, log, actor, issued, issuedLabel, error 
          : ''
      }
 
-     <div class="card"><h2>Who can sign in</h2>
+     <div class="card acc-blue"><h2>${hIcon('users')}Who can sign in</h2>
        <p class="hint">Each person gets their own token, so someone leaving means revoking theirs
        rather than changing a password everybody shares. Actions below are recorded against the
        name on the token used.</p>
@@ -742,7 +715,7 @@ export function teamPage({ shop, tokens, log, actor, issued, issuedLabel, error 
        </form>
      </div>
 
-     <div class="card"><h2>Activity</h2>
+     <div class="card acc-blue"><h2>${hIcon('book')}Activity</h2>
        <p class="hint">The last 50 changes made in this dashboard.</p>
        <table><thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead><tbody>${logRows}</tbody></table>
      </div>`,
@@ -753,7 +726,7 @@ export function teamPage({ shop, tokens, log, actor, issued, issuedLabel, error 
 
 export function recoverPage({ shopId, emailConfigured, sent, issued, error }) {
   const body = issued
-    ? `<div class="card" style="border-left:4px solid #43a047">
+    ? `<div class="card acc-ok">
          <h2>New access token</h2>
          <div style="background:#0d2137;color:#7fd4ff;padding:14px 16px;border-radius:9px;
                      font-family:ui-monospace,Menlo,monospace;font-size:15px;word-break:break-all">${esc(issued)}</div>
@@ -761,12 +734,12 @@ export function recoverPage({ shopId, emailConfigured, sent, issued, error }) {
          <p><a href="/admin/${encodeURIComponent(shopId)}/login">Sign in</a></p>
        </div>`
     : sent
-      ? `<div class="card"><h2>Check your email</h2>
+      ? `<div class="card acc-blue"><h2>${hIcon('lock')}Check your email</h2>
            <p class="hint" style="margin:0">If that address is on this shop, a link is on its way.
            It lasts an hour and works once.${
              emailConfigured ? '' : ' <strong>Email is not configured on this deployment, so nothing was actually sent.</strong>'
            }</p></div>`
-      : `<div class="card"><h2>Lost your access token?</h2>
+      : `<div class="card acc-blue"><h2>${hIcon('lock')}Lost your access token?</h2>
            <p class="hint">Enter the email address on this shop and we will send a link to issue a
            new one. Tokens are stored only as hashes, so the old one cannot be recovered.</p>
            ${error ? `<div class="err">${esc(error)}</div>` : ''}
@@ -781,15 +754,8 @@ export function recoverPage({ shopId, emailConfigured, sent, issued, error }) {
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>Recover access — TapReceipt</title>
 <style>
-  body{margin:0;background:#eaf4fb;font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#0a1f3c}
+${BASE_CSS}
   .wrap{max-width:520px;margin:0 auto;padding:12vh 16px}
-  .card{background:#fff;border-radius:14px;box-shadow:0 4px 18px rgba(13,79,124,.08);padding:22px}
-  .card h2{font-size:13px;text-transform:uppercase;letter-spacing:1.2px;color:#1a6fa8;margin:0 0 10px}
-  .hint{color:#6b8296;font-size:13.5px}
-  .row{display:flex;gap:8px;flex-wrap:wrap}
-  input{font:inherit;padding:9px 11px;border:1px solid #cfdce6;border-radius:8px}
-  button{font:inherit;padding:9px 18px;border:0;border-radius:8px;background:#1a6fa8;color:#fff;cursor:pointer}
-  .err{background:#fdecea;color:#b3261e;padding:10px 14px;border-radius:8px;font-size:14px;margin-bottom:12px}
-  a{color:#1a6fa8}
+  .hint{color:var(--ink-mute);font-size:13.5px}
 </style></head><body><div class="wrap">${body}</div></body></html>`;
 }
