@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { vatFromGross, headerLinesOf } from './branding.js';
 
 const esc = (s) =>
@@ -16,169 +17,10 @@ const money = (pence, currency = 'GBP') =>
  * on iOS it lands in Files, so the image is also shown inline for a long-press
  * "Add to Photos", which is the only route Safari offers.
  */
-const RECEIPT_SCRIPT = `
-(function () {
-  var d = JSON.parse(document.getElementById('receiptData').textContent);
-  var toastEl = document.getElementById('toast');
-  var t;
-  function toast(msg) {
-    toastEl.textContent = msg;
-    toastEl.classList.add('on');
-    clearTimeout(t);
-    t = setTimeout(function () { toastEl.classList.remove('on'); }, 2600);
-  }
-
-  function money(p) {
-    try {
-      return new Intl.NumberFormat('en-GB', { style: 'currency', currency: d.currency || 'GBP' }).format(p / 100);
-    } catch (e) { return (p / 100).toFixed(2); }
-  }
-
-  function loadLogo() {
-    return new Promise(function (resolve) {
-      if (!d.logoUrl) return resolve(null);
-      var img = new Image();
-      img.onload = function () { resolve(img); };
-      img.onerror = function () { resolve(null); };
-      img.src = d.logoUrl;   // same-origin only, so the canvas is never tainted
-    });
-  }
-
-  // Mirrors the classic till-receipt layout: centred header, monospace body.
-  function draw(logo) {
-    var S = 2, W = 380, pad = 26, MONO = 'ui-monospace, Menlo, Consolas, monospace';
-    var c = document.createElement('canvas');
-    var x = c.getContext('2d');
-
-    function centre(text, y, font, colour) {
-      x.font = font; x.fillStyle = colour; x.textAlign = 'center';
-      x.fillText(text, W / 2, y); x.textAlign = 'left';
-    }
-    function rule(y) {
-      x.strokeStyle = '#d7e0e8'; x.lineWidth = 1; x.setLineDash([3, 3]);
-      x.beginPath(); x.moveTo(pad, y); x.lineTo(W - pad, y); x.stroke(); x.setLineDash([]);
-    }
-
-    var logoH = logo ? Math.min(46, logo.height) : 0;
-    var headLines = d.header.length;
-    var H = 30 + (logo ? logoH + 16 : 0) + 26 + headLines * 15 + 30
-          + 20 + Math.max(d.items.length, 1) * 19 + 44 + (d.vat ? 18 : 0)
-          + 30 + (d.code ? 22 : 0) + (d.footer ? 22 : 0) + 34;
-
-    c.width = W * S; c.height = H * S;
-    x.scale(S, S);
-    x.fillStyle = '#ffffff'; x.fillRect(0, 0, W, H);
-
-    var y = 30;
-    if (logo) {
-      var lw = logo.width * (logoH / logo.height);
-      if (lw > 170) { lw = 170; logoH = logo.height * (170 / logo.width); }
-      x.drawImage(logo, (W - lw) / 2, y, lw, logoH);
-      y += logoH + 18;
-    }
-    centre(d.shop, y, '700 19px ' + MONO, d.accent || '#0a1f3c');
-    y += 24;
-    d.header.forEach(function (line) {
-      centre(line, y, '11px ' + MONO, '#5a7183');
-      y += 15;
-    });
-
-    y += 12; rule(y); y += 18;
-    x.font = '10px ' + MONO; x.fillStyle = '#90a4ae';
-    x.fillText('QTY  DESCRIPTION', pad, y);
-    x.textAlign = 'right'; x.fillText('AMOUNT', W - pad, y); x.textAlign = 'left';
-    y += 14;
-
-    x.font = '12px ' + MONO;
-    if (d.items.length) {
-      d.items.forEach(function (i) {
-        x.fillStyle = '#0a1f3c';
-        var label = String(i.qty).padStart(2, ' ') + '  ' + i.name;
-        if (label.length > 26) label = label.slice(0, 25) + '\\u2026';
-        x.fillText(label, pad, y);
-        x.textAlign = 'right'; x.fillText(money(i.unitPence * i.qty), W - pad, y); x.textAlign = 'left';
-        y += 19;
-      });
-    } else {
-      x.fillStyle = '#6b8296';
-      x.fillText('Total only \\u2014 no itemised lines', pad, y);
-      y += 19;
-    }
-
-    y += 8; rule(y); y += 24;
-    x.fillStyle = '#0a1f3c'; x.font = '700 15px ' + MONO;
-    x.fillText('BALANCE DUE', pad, y);
-    x.textAlign = 'right'; x.fillText(money(d.total), W - pad, y); x.textAlign = 'left';
-    y += 20;
-
-    if (d.vat) {
-      x.font = '11px ' + MONO; x.fillStyle = '#6b8296';
-      x.fillText('Includes VAT at ' + d.vat.rate + '%', pad, y);
-      x.textAlign = 'right'; x.fillText(money(d.vat.amount), W - pad, y); x.textAlign = 'left';
-      y += 18;
-    }
-
-    y += 10; rule(y); y += 20;
-    centre('Number of items: ' + d.itemCount, y, '11px ' + MONO, '#5a7183');
-    y += 20;
-    if (d.code) { centre('Receipt no. ' + d.code, y, '700 12px ' + MONO, '#0a1f3c'); y += 22; }
-    if (d.footer) { centre(d.footer.slice(0, 40).toUpperCase(), y, '700 11px ' + MONO, '#5a7183'); }
-    return c;
-  }
-
-  function fileName() {
-    return 'receipt-' + (d.code ? d.code.replace('-', '') : 'tapreceipt') + '.png';
-  }
-
-  document.getElementById('saveBtn').addEventListener('click', function () {
-    loadLogo().then(function (logo) {
-      var canvas;
-      try { canvas = draw(logo); } catch (e) { return toast('Could not create the image.'); }
-      canvas.toBlob(function (blob) {
-        if (!blob) return toast('Could not create the image.');
-        var url = URL.createObjectURL(blob);
-
-        var a = document.createElement('a');
-        a.href = url; a.download = fileName();
-        document.body.appendChild(a); a.click(); a.remove();
-
-        var box = document.getElementById('saved');
-        box.hidden = false;
-        box.innerHTML = '';
-        var img = new Image();
-        img.src = url; img.alt = 'Your receipt';
-        var p = document.createElement('p');
-        p.textContent = 'Saved. On iPhone, press and hold the image above and choose Add to Photos.';
-        box.appendChild(img); box.appendChild(p);
-        box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        toast('Image created.');
-      }, 'image/png');
-    });
-  });
-
-  document.getElementById('shareBtn').addEventListener('click', function () {
-    var payload = { title: d.shop + ' receipt', text: d.shop + ' \\u2014 ' + money(d.total), url: location.href };
-    if (navigator.share) {
-      navigator.share(payload).catch(function (err) {
-        if (err && err.name === 'AbortError') return;   // the user closed the sheet
-        copyLink();
-      });
-    } else {
-      copyLink();
-    }
-  });
-
-  function copyLink() {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(location.href)
-        .then(function () { toast('Link copied.'); })
-        .catch(function () { toast('Copy the link from your address bar.'); });
-    } else {
-      toast('Copy the link from your address bar.');
-    }
-  }
-})();
-`;
+// Read verbatim from its own file. It must NOT be inlined in a template
+// literal: that strips every backslash, which silently broke the regexes in
+// the filename sanitiser.
+const RECEIPT_SCRIPT = readFileSync(new URL('./receipt-client.js', import.meta.url), 'utf8');
 
 const shell = (title, body, accent = '#1a6fa8') => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -222,9 +64,6 @@ const shell = (title, body, accent = '#1a6fa8') => `<!doctype html>
                color:#fff;cursor:pointer}
   .acts button.alt{background:#eef3f7;color:#3d5a73}
   .acts button:active{opacity:.85}
-  .saved{padding:0 22px 22px}
-  .saved img{width:100%;border:1px solid #e3eef7;border-radius:6px}
-  .saved p{font-family:system-ui,sans-serif;font-size:11.5px;color:#6b8296;margin:8px 0 0}
   .msg{padding:34px 24px;text-align:center;font-family:system-ui,sans-serif}
   .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:26px;background:#0a1f3c;color:#fff;
          padding:10px 18px;border-radius:999px;font-size:14px;opacity:0;transition:opacity .2s;
@@ -334,7 +173,6 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
        <button type="button" id="saveBtn"${preview ? ' disabled' : ''}>Save as image</button>
        <button type="button" id="shareBtn" class="alt"${preview ? ' disabled' : ''}>Share</button>
      </div>
-     <div class="saved" id="saved" hidden></div>
      <div class="toast" id="toast"></div>
      ${
        preview

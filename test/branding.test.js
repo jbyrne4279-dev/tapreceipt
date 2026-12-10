@@ -455,3 +455,26 @@ test('header lines are escaped on the receipt', async () => {
   const html = await customerReceipt();
   assert.ok(!html.includes('<script>alert(1)'));
 });
+
+/* --------------------------------------- receipt client script --- */
+
+test('the client script reaches the browser with its backslashes intact', async () => {
+  // It used to be inlined in a template literal, which ate every backslash:
+  // /\s+/ silently became /s+/ and /[\x00-\x1f]/ became /[ -]/, so the filename
+  // sanitiser stripped the letter "s" and all the spaces. Nothing threw.
+  const html = await customerReceipt();
+  assert.match(html, /replace\(\/\\s\+\/g/, 'whitespace regex must survive');
+  assert.match(html, /\\x00-\\x1f/, 'control-character range must survive');
+  assert.ok(!html.includes('replace(/s+/g'), 'a stripped backslash would match this');
+});
+
+test('the receipt names its download after the shop', async () => {
+  const html = await customerReceipt();
+  assert.match(html, /parts\.push\('receipt'\)/);
+  assert.match(html, /if \(shop\) parts\.push\(shop\)/);
+});
+
+test('clicking save no longer leaves a duplicate receipt on the page', async () => {
+  const html = await customerReceipt();
+  assert.ok(!html.includes('id="saved"'), 'the inline duplicate should be gone');
+});
