@@ -105,3 +105,63 @@ insert into till_cards (shop_id, till_id, card_id) values
   ('shop1', 'till-2', 'demo2cty6r6'),
   ('shop1', 'till-3', 'demo31xpbat')
 on conflict do nothing;
+
+-- Card details, so seeded receipts carry what a card network requires a
+-- receipt to show. Re-running only fills what is still missing.
+with picked as (
+  select r.id, r.till_id, r.provider_txn_id,
+         (1 + floor(random() * 5))::int as card,
+         lpad((floor(random() * 10000))::int::text, 4, '0') as last4,
+         lpad((floor(random() * 1000000))::int::text, 6, '0') as auth,
+         case when random() < 0.88 then 'contactless' else 'chip' end as entry
+  from receipts r
+  where r.shop_id = 'shop1' and r.payment is null
+)
+update receipts r
+set payment = jsonb_build_object(
+      'brand',   (array['mastercard','visa','visa','mastercard','amex'])[p.card],
+      'funding', (array['debit','debit','credit','credit','credit'])[p.card],
+      'last4',   p.last4,
+      'entry',   p.entry,
+      'aid',     (array['A0000000041010','A0000000031010','A0000000031010',
+                        'A0000000041010','A000000025010401'])[p.card],
+      'application', (array['Debit Mastercard','VISA DEBIT','VISA CREDIT',
+                            'Mastercard','AMERICAN EXPRESS'])[p.card],
+      'accountType', (array['checking','checking','credit','credit','credit'])[p.card],
+      'authCode',    p.auth,
+      'merchantId',  '***30644',
+      'terminalId',  case p.till_id when 'till-1' then 'tmr_7FkJ2Qa'
+                                    when 'till-2' then 'tmr_M3xP9vL'
+                                    else 'tmr_Z8bR4nW' end,
+      'reference',   p.provider_txn_id,
+      'method',      'card')
+from picked p where r.id = p.id;
+
+-- UK VAT: most groceries are zero-rated (F), while confectionery, soft drinks
+-- and household goods are standard-rated (V). Marked per line, as paper does.
+with flagged as (
+  select r.id,
+         jsonb_agg(item || jsonb_build_object('vatCode',
+           case when item->>'name' in (
+             'Cadbury Dairy Milk 110g','Coca-Cola 500ml','Red Bull 250ml',
+             'Lucozade Orange 380ml','Mars Bar','Hob Nobs 262g',
+             'Andrex Classic Clean 4 Roll','Walkers Cheese & Onion 6pk'
+           ) then 'V' else 'F' end) order by ord) as items
+  from receipts r,
+       lateral jsonb_array_elements(r.items) with ordinality as t(item, ord)
+  where r.shop_id = 'shop1' and jsonb_array_length(r.items) > 0
+    and not (r.items->0 ? 'vatCode')
+  group by r.id
+)
+update receipts r set items = f.items from flagged f where r.id = f.id;
+
+-- The remaining header fields a Morrisons receipt carries: company, address,
+-- phone and store manager, plus the returns policy.
+update shops set branding = branding || jsonb_build_object(
+    'headerLines', '["Corner Shop Retail Ltd  LS1 6BY",
+                     "12 Kirkgate, Leeds LS1 6BY",
+                     "0113 496 0188",
+                     "Store Manager - Dani Okafor"]'::jsonb,
+    'returnsPolicy', 'Returns accepted within 28 days with this receipt. This does not affect your statutory rights.',
+    'labelTotal', 'BALANCE DUE')
+where shop_id = 'shop1';

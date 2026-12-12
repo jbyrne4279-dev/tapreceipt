@@ -69,8 +69,8 @@ export const LABELS = {
  * software and we never see them.
  */
 export const TOGGLES = {
-  showBarcode: { label: 'Barcode under the receipt number', invert: false },
-  showUnitPrice: { label: 'Unit price column', invert: false },
+  hideBarcode: { label: 'Barcode under the receipt number' },
+  hideUnitPrice: { label: 'Unit price column' },
   hidePayment: { label: 'Card payment details' },
   hideItemCount: { label: 'Number of items' },
   hideCode:      { label: 'Receipt number' },
@@ -513,13 +513,7 @@ export function parseLayout(body = {}) {
   for (const key of Object.keys(LABELS)) out[key] = cleanLabel(body[key], key);
   // Only read the toggles when the form that owns them was actually submitted.
   if (body.layoutForm === '1') {
-    for (const [key, spec] of Object.entries(TOGGLES)) {
-      // Most of these are "hide" fields, so a ticked box stores nothing. The
-      // barcode is the other way round: ticked means show it.
-      out[key] = spec.invert === false
-        ? (body[`show_${key}`] === '1' ? true : null)
-        : cleanToggle(body[`show_${key}`]);
-    }
+    for (const key of Object.keys(TOGGLES)) out[key] = cleanToggle(body[`show_${key}`]);
   }
   return out;
 }

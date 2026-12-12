@@ -81,8 +81,9 @@ const shell = (title, body, accent = '#1a6fa8', theme = 'classic') => `<!doctype
   .promo{margin:16px 22px 0;padding:10px 12px;border-radius:4px;background:#f3f8fc;
          border:1px dashed ${accent};font-size:11.5px;text-align:center;line-height:1.5}
   .promo a{color:${accent};font-weight:700}
-  .vatCode{font-size:10px;color:#90a4ae;margin-left:3px}
-  td.unit{color:#6b8296}
+  .vatCode{font-size:9.5px;color:#90a4ae;display:inline-block;width:9px;text-align:right}
+  td.unit{color:#6b8296;padding-right:10px}
+  th.r + th.r, td.r + td.r{padding-left:8px}
   table.pay td{font-size:11px;padding:2px 0;color:#5a7183}
   table.pay td.pk{width:92px;color:#90a4ae}
   table.pay td.pv{text-align:right;word-break:break-all}
@@ -139,9 +140,9 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
   };
   const lbl = (key) => labelFor(branding, key);
 
-  // A unit price column only earns its width when a basket has multiples in
-  // it; shown always, every line of a corner shop receipt repeats itself.
-  const showUnit = Boolean(branding.showUnitPrice);
+  // On by default, as a paper till receipt has it: PRICE beside AMOUNT, even
+  // where the two match. A shop that finds it noisy can switch it off.
+  const showUnit = !branding.hideUnitPrice;
   const cols = showUnit ? 4 : 3;
 
   // Width is set, not capped. max-width alone only shrinks: a logo narrower
@@ -161,12 +162,14 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
   const rows = r.items.length
     ? r.items
         .map(
+          // The VAT code trails the amount, as it does on paper. Beside the
+          // name it wrapped onto its own line on a narrow phone.
           (i) => `<tr><td class="qty">${esc(i.qty)}</td>
-                  <td>${esc(i.name)}${
-                    i.vatCode ? ` <span class="vatCode">${esc(i.vatCode)}</span>` : ''
-                  }</td>
+                  <td>${esc(i.name)}</td>
                   ${showUnit ? `<td class="r unit">${money(i.unitPence, r.currency)}</td>` : ''}
-                  <td class="r">${money(i.unitPence * i.qty, r.currency)}</td></tr>`,
+                  <td class="r">${money(i.unitPence * i.qty, r.currency)}${
+                    i.vatCode ? `<span class="vatCode">${esc(i.vatCode)}</span>` : ''
+                  }</td></tr>`,
         )
         .join('')
     : `<tr><td colspan="${cols}" style="color:#6b8296">${esc(lbl('labelNoItems'))}</td></tr>`;
@@ -330,7 +333,7 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
        ${r.code && !branding.hideCode
          ? `<p class="code">${esc(lbl('labelCode'))} ${esc(r.code)}</p>`
          : ''}
-       ${r.code && branding.showBarcode
+       ${r.code && !branding.hideBarcode
          ? `<div class="barcode" aria-label="Receipt number ${esc(r.code)} as a barcode">
               ${barcodeSvg(r.code)}</div>`
          : ''}
@@ -413,6 +416,8 @@ const MODERN_CSS = `
   .refund{margin:0 24px 16px;border-radius:12px;padding:12px 14px;font-size:13px;letter-spacing:-.1px}
   .acts{gap:10px;padding:10px 24px 28px}
   .acts button{font-size:16px;font-weight:600;padding:14px 8px;border-radius:12px;letter-spacing:-.2px}
+  .vatCode{width:10px}
+  td.unit{padding-right:12px}
   .promos{margin:20px 24px 0;gap:10px}
   .promoItem{padding:12px 14px;border-radius:14px;background:#f2f2f7;border:0;gap:13px}
   .promoItem .pImg{width:48px;height:48px;border-radius:10px}

@@ -608,13 +608,11 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
 
            <div class="card acc-purple"><h2>${hIcon('receipt')}What to show</h2>
              <p class="hint">Anything switched off here is left off the receipt entirely.</p>
-             ${Object.entries(TOGGLES).map(([key, spec]) => {
-               // A "hide" field is shown when unset; the barcode is shown when set.
-               const on = spec.invert === false ? Boolean(branding[key]) : !branding[key];
-               return `<label class="checkRow">
-                 <input type="checkbox" name="show_${esc(key)}" value="1" ${on ? 'checked' : ''}>
-                 ${esc(spec.label)}</label>`;
-             }).join('')}
+             ${Object.entries(TOGGLES).map(([key, spec]) => `
+               <label class="checkRow">
+                 <input type="checkbox" name="show_${esc(key)}" value="1"
+                        ${branding[key] ? '' : 'checked'}>
+                 ${esc(spec.label)}</label>`).join('')}
              <p class="hint" style="margin:14px 0 0">The receipt number is how a customer finds a
              sale again, and how you find it in Receipts. Hiding it makes a returns query harder.</p>
            </div>

@@ -106,11 +106,10 @@ test('a payment with no card details gives nothing', () => {
 
 /* ------------------------------------------- unit price and VAT code --- */
 
-test('the unit price column is off unless asked for', () => {
-  // Every line of a corner shop receipt is quantity one; the column would be
-  // the same number twice.
-  assert.ok(!/class="r unit"/.test(render()));
-  assert.match(render({ showUnitPrice: true }), /class="r unit"/);
+test('the unit price column is on by default and can be switched off', () => {
+  // Paper prints PRICE beside AMOUNT even where the two match.
+  assert.match(render(), /class="r unit"/);
+  assert.ok(!/class="r unit"/.test(render({ hideUnitPrice: true })));
 });
 
 test('a per-line VAT code is shown when the till sends one', () => {
@@ -130,6 +129,20 @@ test('a VAT code is normalised and optional', () => {
 
 test('the no-items row spans the table whether or not the price column is on', () => {
   const bare = { ...receipt, items: [] };
-  assert.match(receiptPage(bare, 'M', {}), /colspan="3"/);
-  assert.match(receiptPage(bare, 'M', { showUnitPrice: true }), /colspan="4"/);
+  assert.match(receiptPage(bare, 'M', {}), /colspan="4"/);
+  assert.match(receiptPage(bare, 'M', { hideUnitPrice: true }), /colspan="3"/);
+});
+
+test('the VAT code trails the amount, not the item name', () => {
+  // Beside the name it wrapped onto its own line on a narrow phone, and paper
+  // puts it after the amount anyway.
+  const html = render();
+  assert.match(html, /£8\.00<span class="vatCode">F<\/span>/);
+  assert.ok(!/PEPPERONI PIZZA<\/td>\s*<td[^>]*>\s*<span class="vatCode"/.test(html));
+});
+
+test('an item with no VAT code renders no empty marker', () => {
+  const plain = { ...receipt, items: [{ name: 'Milk', unitPence: 135, qty: 1 }] };
+  // Scoped to the markup: the stylesheet names the class regardless.
+  assert.ok(!/<span class="vatCode">/.test(receiptPage(plain, 'M', {})));
 });

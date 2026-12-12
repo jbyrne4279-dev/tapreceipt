@@ -157,26 +157,27 @@ test('an absolute https image is still allowed', async () => {
 
 /* ----------------------------------------------------------- barcode --- */
 
-test('the barcode is off unless a shop turns it on', () => {
-  assert.ok(!/class="barcode"/.test(render({})));
-  assert.match(render({ showBarcode: true }), /class="barcode"/);
+test('the barcode is on by default and can be switched off', () => {
+  // A paper till receipt carries one, so ours does too unless a shop says not.
+  assert.match(render({}), /class="barcode"/);
+  assert.ok(!/class="barcode"/.test(render({ hideBarcode: true })));
 });
 
 test('the barcode encodes the receipt code and nothing else', () => {
   // It is for a returns desk to scan instead of typing. It is not an
   // exit-gate code: those come from the retailer's own till software.
-  const html = render({ showBarcode: true });
+  const html = render({ hideBarcode: false });
   assert.match(html, /aria-label="Receipt number 8K4M-PQ2T as a barcode"/);
   assert.match(html, /<div class="barcode"[\s\S]{0,120}<svg/);
 });
 
 test('a receipt with no code shows no barcode', () => {
-  const html = receiptPage({ ...receipt, code: null }, 'Corner Shop', { showBarcode: true });
+  const html = receiptPage({ ...receipt, code: null }, 'Corner Shop', { hideBarcode: false });
   assert.ok(!/class="barcode"/.test(html));
 });
 
 test('the barcode is drawn as SVG so it stays sharp and works offline', () => {
-  const html = render({ showBarcode: true });
+  const html = render({ hideBarcode: false });
   const block = html.slice(html.indexOf('class="barcode"'));
   assert.match(block.slice(0, 400), /<svg/);
   assert.ok(!/<img/.test(block.slice(0, 400)), 'a raster would blur and need a second request');
@@ -184,6 +185,6 @@ test('the barcode is drawn as SVG so it stays sharp and works offline', () => {
 
 test('a barcode that will not render never breaks the receipt', () => {
   // The receipt matters; the barcode is a convenience.
-  const html = receiptPage({ ...receipt, code: '\u0000￿' }, 'Corner Shop', { showBarcode: true });
+  const html = receiptPage({ ...receipt, code: '\u0000￿' }, 'Corner Shop', { hideBarcode: false });
   assert.match(html, /BALANCE DUE/);
 });
