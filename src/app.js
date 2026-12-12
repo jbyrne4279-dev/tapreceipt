@@ -1,4 +1,5 @@
 import express from 'express';
+import compression from 'compression';
 import { providers, BadPayload, validateNormalised, validateRefund } from './providers/index.js';
 import {
   getProviderConfig,
@@ -22,6 +23,7 @@ import { rateLimit } from './ratelimit.js';
 import { receiptPage, messagePage } from './views.js';
 import { adminRouter } from './admin.js';
 import { shopFromHost } from './hosts.js';
+import { rememberClaim, lastClaim } from './lastclaim.js';
 import { setGroupMemberLookup } from './auth.js';
 import { groupShopIds } from './db.js';
 import { signupRouter } from './signup.js';
@@ -35,6 +37,12 @@ setGroupMemberLookup(groupShopIds);
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
+
+  // The receipt page is ~16KB of markup, CSS and the save-as-image script, and
+  // it is opened on a phone that has just been held against a card — often
+  // indoors on one bar of signal. Compressed it is under 5KB, which is the
+  // difference between appearing at once and visibly loading.
+  app.use(compression());
 
   // Railway (and most PaaS) terminate TLS at a proxy, so without this every
   // request would appear to come from one address and the per-IP guards would
@@ -223,6 +231,16 @@ export function createApp() {
         const receipt = await claimLatestForTill(shopId, tillId, windowSeconds);
 
         if (!receipt) {
+          // Nothing new to claim. If this same phone claimed one here moments
+          // ago, hand that back rather than telling it the receipt is gone:
+          // the likeliest reason it is asking again is that the first response
+          // never arrived. A different phone has no cookie and still gets the
+          // refusal below.
+          const previous = lastClaim(req, shopId, tillId);
+          if (previous) {
+            recordHit(req.ip, shopId, tillId);
+            return res.set('Cache-Control', 'no-store').redirect(302, `/receipt/${previous}`);
+          }
           if (recordMiss(req.ip, shopId, tillId)) await noteClaimBlock(shopId, tillId);
           return res
             .status(404)
@@ -236,6 +254,9 @@ export function createApp() {
         }
 
         recordHit(req.ip, shopId, tillId);
+        // Set before the redirect, so a response that arrives at all leaves the
+        // phone able to return to this receipt.
+        rememberClaim(res, shopId, tillId, receipt.id);
         res.set('Cache-Control', 'no-store').redirect(302, `/receipt/${receipt.id}`);
       } catch (e) {
         next(e);
