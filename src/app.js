@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import express from 'express';
 import compression from 'compression';
 import { providers, BadPayload, validateNormalised, validateRefund } from './providers/index.js';
@@ -66,6 +67,15 @@ export function createApp() {
 
   // Public: shop logos appear on customer receipts. Raster only (see branding.js),
   // so nothing served here can execute in our origin.
+  // Served from the root so it can cover /receipt/ and /logo/ alike.
+  const SW_SOURCE = readFileSync(new URL('./receipt-sw.js', import.meta.url), 'utf8');
+  app.get('/sw.js', (_req, res) => {
+    res
+      .type('application/javascript')
+      .set('Cache-Control', 'public, max-age=3600')
+      .send(SW_SOURCE);
+  });
+
   app.get('/logo/:shopId', async (req, res, next) => {
     try {
       if (!ID_RE.test(req.params.shopId)) return res.status(404).end();

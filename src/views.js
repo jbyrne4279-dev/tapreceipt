@@ -277,7 +277,17 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
        preview
          ? ''
          : `<script type="application/json" id="receiptData">${payload.replace(/</g, '\\u003c')}</script>
-     <script>${RECEIPT_SCRIPT}</script>`
+     <script>${RECEIPT_SCRIPT}</script>
+     <script>
+       // Keeps this receipt readable later with no signal. Registered from the
+       // receipt page only, and quietly skipped where it is unsupported or
+       // blocked — nothing on the page depends on it.
+       if ('serviceWorker' in navigator) {
+         window.addEventListener('load', function () {
+           navigator.serviceWorker.register('/sw.js').catch(function () {});
+         });
+       }
+     </script>`
      }`,
     accent,
     theme,

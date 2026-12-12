@@ -189,3 +189,47 @@ test('a refresh does not keep pushing the delivery time forward', async () => {
   await fetch(url);
   assert.equal((await getReceipt(receipt.id)).receipt.deliveredAt, first);
 });
+
+/* ----------------------------------------------- readable without signal --- */
+
+test('the service worker is served and scoped to receipts only', async () => {
+  const res = await fetch(`${base}/sw.js`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type') ?? '', /javascript/);
+  const src = await res.text();
+  assert.match(src, /\/receipt\//);
+  assert.match(src, /\/logo\//);
+});
+
+test('the worker never intercepts the tap URL', async () => {
+  // A cached tap URL would hand back a stale receipt, or claim one twice.
+  const src = await (await fetch(`${base}/sw.js`)).text();
+  assert.ok(!/['"]\/r\//.test(src), 'the tap path must not appear as a cached route');
+});
+
+test('the worker goes to the network first', async () => {
+  // A refunded receipt has to show as refunded the moment there is a
+  // connection; the stored copy is a fallback, never a preference.
+  const src = await (await fetch(`${base}/sw.js`)).text();
+  const fetchFirst = src.indexOf('await fetch(request)');
+  const cacheFallback = src.indexOf('caches.match(request');
+  assert.ok(fetchFirst > 0 && cacheFallback > fetchFirst,
+    'the cache must only be consulted after the network fails');
+});
+
+test('a receipt page asks for the worker', async () => {
+  const { receipt } = await sale(410, 'sw-1');
+  const tap = await fetch(tapUrl(), { redirect: 'manual' });
+  const html = await (await fetch(base + tap.headers.get('location'))).text();
+  assert.match(html, /register\('\/sw\.js'\)/);
+  assert.ok(receipt.id);
+});
+
+test('nothing on the receipt depends on the worker existing', async () => {
+  // It is skipped where unsupported or blocked, so the registration must be
+  // guarded and must never throw into the page.
+  const { receipt } = await sale(120, 'sw-2');
+  const html = await (await fetch(`${base}/receipt/${receipt.id}`)).text();
+  assert.match(html, /'serviceWorker' in navigator/);
+  assert.match(html, /\.catch\(function \(\) \{\}\)/);
+});
