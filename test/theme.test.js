@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanTheme, parsePromotions, brandingFingerprint, InvalidBranding } from '../src/branding.js';
+import {
+  cleanTheme, parsePromotions, brandingFingerprint, InvalidBranding,
+} from '../src/branding.js';
 import { receiptPage } from '../src/views.js';
 
 const receipt = {
@@ -120,4 +122,35 @@ test('promotions count toward the style fingerprint', () => {
 
 test('no promotions means no promotions block at all', () => {
   assert.ok(!/class="promos"/.test(render({})));
+});
+
+/* --------------------------------------------- where an image may live --- */
+
+test('a promotion image may be hosted on this site', async () => {
+  // Found the hard way: a relative path threw on save, so opening Receipt
+  // design and pressing save would have wiped the demo's artwork.
+  const { cleanPromoImage } = await import('../src/branding.js');
+  assert.equal(cleanPromoImage('/img/promo-bakery.png'), '/img/promo-bakery.png');
+  assert.deepEqual(
+    parsePromotions({ promoItemTitle: ['Bakery'], promoItemImage: ['/img/promo-bakery.png'] })[0].image,
+    '/img/promo-bakery.png',
+  );
+});
+
+test('a protocol-relative address is not a local path', async () => {
+  // "//evil.test/x.png" looks relative and is not.
+  const { cleanPromoImage } = await import('../src/branding.js');
+  assert.throws(() => cleanPromoImage('//evil.test/x.png'), InvalidBranding);
+});
+
+test('an image path cannot smuggle markup', async () => {
+  const { cleanPromoImage } = await import('../src/branding.js');
+  for (const bad of ['/img/a b.png', '/img/a"onerror=1.png', "/img/a'x.png", '/img/a<b.png']) {
+    assert.throws(() => cleanPromoImage(bad), InvalidBranding, bad);
+  }
+});
+
+test('an absolute https image is still allowed', async () => {
+  const { cleanPromoImage } = await import('../src/branding.js');
+  assert.equal(cleanPromoImage('https://supplier.test/a.png'), 'https://supplier.test/a.png');
 });

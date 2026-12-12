@@ -158,7 +158,7 @@ export function parsePromotions(body = {}) {
       }
     };
     const url = at(cleanPromoUrl, urls[i], 'the link');
-    const image = at(cleanPromoUrl, images[i], 'the image');
+    const image = at(cleanPromoImage, images[i], 'the image');
     out.push({
       title,
       detail: String(details[i] ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || null,
@@ -167,6 +167,27 @@ export function parsePromotions(body = {}) {
     });
   }
   return out;
+}
+
+/**
+ * A promotion image: a full https address, or a path on this site.
+ *
+ * A link has to be absolute, because a customer tapping it leaves. An image
+ * does not: a shop can point at a picture we serve, and that is the better
+ * answer anyway — a receipt whose artwork lives on someone else's host shows
+ * a broken box the day that host has a bad afternoon.
+ */
+export function cleanPromoImage(raw) {
+  const v = String(raw ?? '').trim();
+  if (!v) return null;
+  // Same-origin only: a protocol-relative "//evil.test/x" is not a local path.
+  if (v.startsWith('/') && !v.startsWith('//')) {
+    if (/[\s"'<>\\]/.test(v)) {
+      throw new InvalidBranding('Image path must not contain spaces or quotes.');
+    }
+    return v.slice(0, 300);
+  }
+  return cleanPromoUrl(v);
 }
 
 /** Where the offer sits, or null for the built-in position. */

@@ -76,6 +76,13 @@ export function createApp() {
       .send(SW_SOURCE);
   });
 
+  // Demo artwork, served from our own origin. A promotion normally points at
+  // the supplier's own image, but a demo that depends on a third-party host
+  // is one DNS hiccup away from a broken picture in front of a retailer.
+  app.use('/img', express.static(new URL('../public/img', import.meta.url).pathname, {
+    maxAge: '7d', immutable: false, fallthrough: false, index: false, dotfiles: 'deny',
+  }));
+
   app.get('/logo/:shopId', async (req, res, next) => {
     try {
       if (!ID_RE.test(req.params.shopId)) return res.status(404).end();
