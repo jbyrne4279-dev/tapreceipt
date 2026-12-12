@@ -81,6 +81,11 @@ const shell = (title, body, accent = '#1a6fa8', theme = 'classic') => `<!doctype
   .promo{margin:16px 22px 0;padding:10px 12px;border-radius:4px;background:#f3f8fc;
          border:1px dashed ${accent};font-size:11.5px;text-align:center;line-height:1.5}
   .promo a{color:${accent};font-weight:700}
+  .vatCode{font-size:10px;color:#90a4ae;margin-left:3px}
+  td.unit{color:#6b8296}
+  table.pay td{font-size:11px;padding:2px 0;color:#5a7183}
+  table.pay td.pk{width:92px;color:#90a4ae}
+  table.pay td.pv{text-align:right;word-break:break-all}
   .barcode{margin:12px auto 0;max-width:230px}
   .barcode svg{width:100%;height:auto;display:block}
   .promos{margin:16px 22px 0;display:flex;flex-direction:column;gap:8px}
@@ -134,6 +139,11 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
   };
   const lbl = (key) => labelFor(branding, key);
 
+  // A unit price column only earns its width when a basket has multiples in
+  // it; shown always, every line of a corner shop receipt repeats itself.
+  const showUnit = Boolean(branding.showUnitPrice);
+  const cols = showUnit ? 4 : 3;
+
   // Width is set, not capped. max-width alone only shrinks: a logo narrower
   // than the box would ignore the slider entirely when dragged right, so
   // "bigger" would silently do nothing for exactly the people most likely to
@@ -151,11 +161,47 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
   const rows = r.items.length
     ? r.items
         .map(
-          (i) => `<tr><td class="qty">${esc(i.qty)}</td><td>${esc(i.name)}</td>
+          (i) => `<tr><td class="qty">${esc(i.qty)}</td>
+                  <td>${esc(i.name)}${
+                    i.vatCode ? ` <span class="vatCode">${esc(i.vatCode)}</span>` : ''
+                  }</td>
+                  ${showUnit ? `<td class="r unit">${money(i.unitPence, r.currency)}</td>` : ''}
                   <td class="r">${money(i.unitPence * i.qty, r.currency)}</td></tr>`,
         )
         .join('')
-    : `<tr><td colspan="3" style="color:#6b8296">${esc(lbl('labelNoItems'))}</td></tr>`;
+    : `<tr><td colspan="${cols}" style="color:#6b8296">${esc(lbl('labelNoItems'))}</td></tr>`;
+
+  /**
+   * What the card terminal printed.
+   *
+   * Card networks require the AID, the application name and the account type
+   * on an in-person receipt, so a shop that cannot show them cannot use this
+   * as its receipt of record. Only what a paper slip already carries: the last
+   * four digits, never the full number.
+   */
+  const pay = branding.hidePayment ? null : r.payment;
+  const payRow = (label, value) =>
+    value ? `<tr><td class="pk">${esc(label)}</td><td class="pv">${esc(value)}</td></tr>` : '';
+  const paymentBlock = pay
+    ? `<hr class="rule">
+       <div class="pad">
+         <table class="pay">
+           <tbody>
+             ${payRow(lbl('labelTender'), [pay.funding, pay.brand].filter(Boolean)
+               .join(' ').toUpperCase() || pay.method)}
+             ${payRow('AID', pay.aid)}
+             ${payRow('PAN', pay.last4
+               ? `\u2022\u2022\u2022\u2022 ${pay.last4}${pay.entry ? `  ${pay.entry.toUpperCase()}` : ''}`
+               : null)}
+             ${payRow('Account', pay.accountType)}
+             ${payRow('Auth code', pay.authCode)}
+             ${payRow('Merchant', pay.merchantId)}
+             ${payRow('Terminal', pay.terminalId)}
+             ${payRow('Reference', pay.reference)}
+           </tbody>
+         </table>
+       </div>`
+    : '';
 
   const vat = vatFromGross(r.amountPence, branding.vatRate);
   const vatRow = vat
@@ -264,6 +310,7 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
      <div class="pad">
        <table>
          <thead><tr><th colspan="2">${esc(lbl('labelItemsCol'))}</th>
+             ${showUnit ? `<th class="r">${esc(lbl('labelPriceCol'))}</th>` : ''}
              <th class="r">${esc(lbl('labelAmountCol'))}</th></tr></thead>
          <tbody>
            ${rows}
@@ -273,6 +320,7 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
          </tbody>
        </table>
      </div>
+     ${paymentBlock}
      ${slot === 'afterTotal' ? promo : ''}
      <hr class="rule">
      <div class="pad mid"${al('alignFooter')}>

@@ -106,6 +106,7 @@ const toApi = (r) =>
     expiresAt: r.expires_at,
     claimedAt: r.claimed_at ?? null,
     deliveredAt: r.delivered_at ?? null,
+    payment: r.payment ?? null,
     refundedAt: r.refunded_at ?? null,
     refundedPence: r.refunded_pence ?? null,
   };
@@ -429,6 +430,7 @@ export async function insertReceipt(r) {
       provider: r.provider,
       provider_txn_id: r.providerTxnId,
       device_ref: r.deviceRef ?? null,
+      payment: r.payment ?? null,
       amount_pence: r.amountPence,
       currency: r.currency,
       items: r.items,

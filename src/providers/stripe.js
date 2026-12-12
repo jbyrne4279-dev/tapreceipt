@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { BadPayload, pickTillRef, normaliseItems } from './shared.js';
+import { BadPayload, pickTillRef, normaliseItems, normalisePayment } from './shared.js';
 
 /**
  * Stripe (incl. Stripe Terminal).
@@ -76,6 +76,7 @@ export const stripe = {
         amountPence: ch.amount_captured ?? ch.amount,
         currency: ch.currency,
         items: itemsFromMetadata(ch.metadata),
+        payment: paymentFromCharge(ch),
       };
     }
 
@@ -116,4 +117,32 @@ export function itemsFromMetadata(metadata) {
     joined += String(part);
   }
   return normaliseItems(joined);
+}
+
+/**
+ * Pulls the receipt fields out of a Terminal charge.
+ *
+ * Stripe exposes these on card_present.receipt precisely because card
+ * networks require them in print; the names are EMV tags rather than anything
+ * Stripe invented, so the same shape maps onto other providers.
+ */
+export function paymentFromCharge(ch) {
+  const cp = ch?.payment_method_details?.card_present;
+  if (!cp) return null;
+  const r = cp.receipt ?? {};
+  return normalisePayment({
+    brand: cp.brand,
+    funding: cp.funding,
+    last4: cp.last4,
+    entry: cp.read_method === 'contactless_emv' || cp.read_method === 'contactless_magstripe_mode'
+      ? 'contactless'
+      : cp.read_method === 'chip' ? 'chip'
+      : cp.read_method,
+    aid: r.dedicated_file_name,
+    application: r.application_preferred_name,
+    accountType: r.account_type,
+    authCode: r.authorization_code,
+    terminalId: cp.reader,
+    reference: typeof ch.payment_intent === 'string' ? ch.payment_intent : ch.id,
+  });
 }

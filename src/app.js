@@ -162,6 +162,7 @@ export function createApp() {
         tillId,
         provider,
         deviceRef: parsed.tillRefIsTillId ? null : n.tillRef,
+        payment: n.payment ?? null,
         providerTxnId: n.providerTxnId,
         amountPence: n.amountPence,
         currency: n.currency,

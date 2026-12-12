@@ -54,6 +54,9 @@ export const LABELS = {
                     label: 'Keep-it line' },
   labelNoItems:   { max: 60,  default: 'Total only \u2014 no itemised lines',
                     label: 'When there are no item lines' },
+  labelPriceCol:  { max: 24,  default: 'PRICE',     label: 'Unit price column' },
+  labelTender:    { max: 30,  default: 'Card',      label: 'Paid by' },
+  labelChange:    { max: 30,  default: 'CHANGE',    label: 'Change' },
 };
 
 /** Blocks a shop can switch off. All shown unless turned off. */
@@ -67,6 +70,8 @@ export const LABELS = {
  */
 export const TOGGLES = {
   showBarcode: { label: 'Barcode under the receipt number', invert: false },
+  showUnitPrice: { label: 'Unit price column', invert: false },
+  hidePayment: { label: 'Card payment details' },
   hideItemCount: { label: 'Number of items' },
   hideCode:      { label: 'Receipt number' },
   hideKeep:      { label: 'Keep-it line' },

@@ -55,6 +55,7 @@ create table if not exists receipts (
   created_at      timestamptz not null default now(),
   claimed_at      timestamptz,
   delivered_at    timestamptz,
+  payment         jsonb,
   expires_at      timestamptz not null default (now() + interval '30 days'),
   unique (provider, provider_txn_id)
 );

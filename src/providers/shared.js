@@ -29,7 +29,10 @@ export function normaliseItems(raw) {
     const unitPence = Number(i.unitPence ?? i.unit_pence);
     const qty = Number(i.qty ?? 1);
     if (!Number.isInteger(unitPence) || !Number.isInteger(qty)) continue;
-    out.push({ name: i.name.slice(0, 120), qty, unitPence });
+    // A VAT code per line is how a paper receipt shows which items were
+    // standard-rated, and it is what a business customer needs to reclaim.
+    const vatCode = String(i.vatCode ?? i.vat_code ?? '').trim().slice(0, 4).toUpperCase();
+    out.push({ name: i.name.slice(0, 120), qty, unitPence, ...(vatCode ? { vatCode } : {}) });
   }
   return out;
 }
@@ -57,4 +60,40 @@ export function validateNormalised(n) {
     currency: n.currency.slice(0, 3).toUpperCase(),
     items: Array.isArray(n.items) ? n.items : [],
   };
+}
+
+/**
+ * The card details a printed receipt carries.
+ *
+ * Card networks require several of these on an in-person receipt — the AID,
+ * the application name, the account type — so a retailer that cannot show
+ * them cannot use this as its receipt of record.
+ *
+ * Deliberately narrow. Only the last four digits, never the full number, and
+ * nothing that could authorise a payment. The EMV values here are the same
+ * ones a till prints on paper; they identify a transaction, they do not
+ * enable one.
+ */
+export function normalisePayment(raw = {}) {
+  const str = (v, max = 60) => {
+    const s = String(v ?? '').trim();
+    return s ? s.slice(0, max) : null;
+  };
+  const last4 = String(raw.last4 ?? '').replace(/\D/g, '').slice(-4);
+
+  const payment = {
+    brand: str(raw.brand, 30),              // "Mastercard"
+    funding: str(raw.funding, 20),          // "debit" / "credit"
+    last4: last4.length === 4 ? last4 : null,
+    entry: str(raw.entry, 24),              // "contactless" / "chip"
+    aid: str(raw.aid, 32),                  // EMV dedicated file name
+    application: str(raw.application, 40),  // EMV application preferred name
+    accountType: str(raw.accountType, 20),
+    authCode: str(raw.authCode, 24),
+    merchantId: str(raw.merchantId, 32),
+    terminalId: str(raw.terminalId, 32),
+    reference: str(raw.reference, 40),      // the provider's own transaction ref
+    method: str(raw.method, 24) ?? (last4 ? 'card' : null),
+  };
+  return Object.values(payment).some(Boolean) ? payment : null;
 }
