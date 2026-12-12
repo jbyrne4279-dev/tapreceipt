@@ -1,5 +1,28 @@
 import { readFileSync } from 'node:fs';
 import { vatFromGross, headerLinesOf, labelFor, alignFor, PROMO_SLOTS, THEMES } from './branding.js';
+import bwip from 'bwip-js';
+
+/**
+ * A Code 128 barcode of the receipt's own code.
+ *
+ * SVG rather than a raster, so it stays crisp on any screen and survives
+ * offline with the rest of the page. It encodes the code a till assistant
+ * looks up during a return, nothing more — it is not an exit-gate code, which
+ * only the retailer's own till software can produce.
+ *
+ * Never allowed to break a receipt: a barcode that will not render is left
+ * out, because the receipt matters and the barcode is a convenience.
+ */
+function barcodeSvg(code) {
+  if (!code) return '';
+  try {
+    return (bwip.default ?? bwip).toSVG({
+      bcid: 'code128', text: String(code), height: 11, includetext: false, paddingwidth: 0,
+    });
+  } catch {
+    return '';
+  }
+}
 
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -58,6 +81,8 @@ const shell = (title, body, accent = '#1a6fa8', theme = 'classic') => `<!doctype
   .promo{margin:16px 22px 0;padding:10px 12px;border-radius:4px;background:#f3f8fc;
          border:1px dashed ${accent};font-size:11.5px;text-align:center;line-height:1.5}
   .promo a{color:${accent};font-weight:700}
+  .barcode{margin:12px auto 0;max-width:230px}
+  .barcode svg{width:100%;height:auto;display:block}
   .promos{margin:16px 22px 0;display:flex;flex-direction:column;gap:8px}
   .promoItem{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:4px;
              background:#f7fafc;border:1px solid #e4edf4;text-decoration:none;color:inherit}
@@ -256,6 +281,10 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
          : `<p class="count">${esc(lbl('labelItemCount'))} ${esc(itemCount)}</p>`}
        ${r.code && !branding.hideCode
          ? `<p class="code">${esc(lbl('labelCode'))} ${esc(r.code)}</p>`
+         : ''}
+       ${r.code && branding.showBarcode
+         ? `<div class="barcode" aria-label="Receipt number ${esc(r.code)} as a barcode">
+              ${barcodeSvg(r.code)}</div>`
          : ''}
        ${branding.returnsPolicy ? `<p class="note">${esc(branding.returnsPolicy)}</p>` : ''}
        ${branding.footerText ? `<p class="thanks">${esc(branding.footerText.toUpperCase())}</p>` : ''}
