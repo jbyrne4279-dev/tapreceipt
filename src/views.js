@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { vatFromGross, headerLinesOf, labelFor, alignFor, PROMO_SLOTS } from './branding.js';
+import { vatFromGross, headerLinesOf, labelFor, alignFor, PROMO_SLOTS, THEMES } from './branding.js';
 
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -22,7 +22,7 @@ const money = (pence, currency = 'GBP') =>
 // the filename sanitiser.
 const RECEIPT_SCRIPT = readFileSync(new URL('./receipt-client.js', import.meta.url), 'utf8');
 
-const shell = (title, body, accent = '#1a6fa8') => `<!doctype html>
+const shell = (title, body, accent = '#1a6fa8', theme = 'classic') => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
@@ -58,6 +58,14 @@ const shell = (title, body, accent = '#1a6fa8') => `<!doctype html>
   .promo{margin:16px 22px 0;padding:10px 12px;border-radius:4px;background:#f3f8fc;
          border:1px dashed ${accent};font-size:11.5px;text-align:center;line-height:1.5}
   .promo a{color:${accent};font-weight:700}
+  .promos{margin:16px 22px 0;display:flex;flex-direction:column;gap:8px}
+  .promoItem{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:4px;
+             background:#f7fafc;border:1px solid #e4edf4;text-decoration:none;color:inherit}
+  .promoItem .pImg{width:42px;height:42px;border-radius:4px;object-fit:cover;flex:0 0 auto;
+                   background:#eef3f7}
+  .promoItem .pText{display:flex;flex-direction:column;gap:2px;min-width:0}
+  .promoItem strong{font-size:12.5px;font-weight:700}
+  .promoItem .pDetail{font-size:11px;color:#6b8296;line-height:1.4}
   .acts{display:flex;gap:9px;padding:6px 22px 24px}
   .acts button{flex:1;font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:14px;
                font-weight:600;padding:11px 8px;border:0;border-radius:8px;background:${accent};
@@ -69,6 +77,7 @@ const shell = (title, body, accent = '#1a6fa8') => `<!doctype html>
          padding:10px 18px;border-radius:999px;font-size:14px;opacity:0;transition:opacity .2s;
          pointer-events:none;font-family:system-ui,sans-serif}
   .toast.on{opacity:1}
+  ${theme === 'modern' ? MODERN_CSS : ''}
 </style></head><body><div class="paper">${body}</div></body></html>`;
 
 export function receiptPage(r, shopName, branding = {}, { preview = false } = {}) {
@@ -139,11 +148,42 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
         : `<div class="refund partial">PART REFUNDED — ${money(r.refundedPence, r.currency)} OF ${money(r.amountPence, r.currency)}</div>`;
   }
 
+  // An unrecognised stored theme renders as modern rather than failing: a
+  // receipt with no styling at all would be worse than the wrong styling.
+  const theme = branding.theme === 'classic' ? 'classic' : 'modern';
+
   // Only the three known slots; an unrecognised stored value falls back to the
   // built-in position rather than silently dropping the offer off the receipt.
   const slot = Object.prototype.hasOwnProperty.call(PROMO_SLOTS, branding.promoSlot ?? '')
     ? branding.promoSlot
     : 'top';
+  /**
+   * Promoted products. Space a shop can sell, or use for its own lines.
+   *
+   * An image is loaded from wherever the shop points it, so referrers are
+   * suppressed: a third party should not learn which customer opened which
+   * receipt and when, on a product whose whole claim is that it collects
+   * nothing about the shopper.
+   */
+  const promotions = Array.isArray(branding.promotions) ? branding.promotions.slice(0, 3) : [];
+  const promoBlock = promotions.length
+    ? `<div class="promos">
+         ${promotions.map((pr) => {
+           const inner = `${pr.image
+             ? `<img class="pImg" src="${esc(pr.image)}" alt="" loading="lazy"
+                  referrerpolicy="no-referrer">`
+             : ''}
+              <span class="pText"><strong>${esc(pr.title)}</strong>${
+                pr.detail ? `<span class="pDetail">${esc(pr.detail)}</span>` : ''
+              }</span>`;
+           return pr.url
+             ? `<a class="promoItem" href="${esc(pr.url)}" rel="noopener nofollow noreferrer"
+                  target="_blank">${inner}</a>`
+             : `<div class="promoItem">${inner}</div>`;
+         }).join('')}
+       </div>`
+    : '';
+
   const promo = branding.promoText
     ? `<div class="promo"${al('alignPromo')}>${esc(branding.promoText)}${
         branding.promoUrl
@@ -156,6 +196,7 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
     shop: name,
     header: headerLines,
     code: r.code ?? null,
+    theme,
     accent,
     currency: r.currency,
     items: r.items,
@@ -225,6 +266,7 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
            }</p>`}
      </div>
      ${slot === 'bottom' ? promo : ''}
+     ${promoBlock}
      <hr class="rule">
      <div class="acts">
        <button type="button" id="saveBtn"${preview ? ' disabled' : ''}>Save as image</button>
@@ -238,8 +280,55 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
      <script>${RECEIPT_SCRIPT}</script>`
      }`,
     accent,
+    theme,
   );
 }
 
 export const messagePage = (title, text) =>
   shell(title, `<div class="msg"><h1 style="font-size:20px;margin:0 0 10px">${esc(title)}</h1><p style="margin:0;color:#6b8296">${esc(text)}</p></div>`);
+
+/**
+ * The modern theme.
+ *
+ * Apple's conventions, applied to a receipt: the system font (real SF Pro on
+ * the iPhones most customers tap with — Apple's licence does not permit
+ * hosting the font itself), hairline separators rather than dashed rules,
+ * generous vertical rhythm, and one large figure for the amount.
+ *
+ * Tabular numerals do the work monospace used to: prices line up in a
+ * proportional font, so the column stays readable without the typewriter look.
+ */
+const MODERN_CSS = `
+  body{background:#f2f2f7}
+  .paper{border-radius:18px;
+         font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Segoe UI",sans-serif;
+         font-variant-numeric:tabular-nums;
+         -webkit-font-smoothing:antialiased;
+         box-shadow:0 1px 2px rgba(0,0,0,.04),0 12px 34px rgba(10,31,60,.10)}
+  .pad{padding:0 24px}
+  .logo{margin:30px auto 16px}
+  .shop{font-size:22px;font-weight:600;letter-spacing:-.4px;margin:30px 0 0}
+  .meta{font-size:13px;color:#8a8a8e;line-height:1.5;margin:6px 0 0;letter-spacing:-.1px}
+  .rule{border-top:1px solid rgba(60,60,67,.12);margin:22px 24px}
+  th{font-size:11px;font-weight:600;color:#8a8a8e;letter-spacing:.3px;
+     text-transform:uppercase;padding-bottom:10px}
+  td{font-size:15px;padding:7px 0;letter-spacing:-.2px}
+  td.qty{width:30px;color:#8a8a8e;font-size:14px}
+  .balance td{font-size:15px;font-weight:600;padding-top:20px;border-top:1px solid rgba(60,60,67,.12)}
+  .balance td:last-child{font-size:28px;font-weight:700;letter-spacing:-1px}
+  .vat td{font-size:13px;color:#8a8a8e;padding-top:6px}
+  .count{font-size:13px;color:#8a8a8e}
+  .code{font-size:15px;font-weight:600;letter-spacing:.4px;margin:12px 0 0}
+  .thanks{font-size:12px;font-weight:600;color:#8a8a8e;letter-spacing:.4px;margin:18px 0 0}
+  .note{font-size:12px;color:#aeaeb2;line-height:1.45;margin:16px 0 0}
+  .promo{margin:18px 24px 0;padding:14px 16px;border-radius:12px;background:#f2f7fb;
+         border:0;font-size:14px;line-height:1.45;letter-spacing:-.2px}
+  .refund{margin:0 24px 16px;border-radius:12px;padding:12px 14px;font-size:13px;letter-spacing:-.1px}
+  .acts{gap:10px;padding:10px 24px 28px}
+  .acts button{font-size:16px;font-weight:600;padding:14px 8px;border-radius:12px;letter-spacing:-.2px}
+  .promos{margin:20px 24px 0;gap:10px}
+  .promoItem{padding:12px 14px;border-radius:14px;background:#f2f2f7;border:0;gap:13px}
+  .promoItem .pImg{width:48px;height:48px;border-radius:10px}
+  .promoItem strong{font-size:15px;font-weight:600;letter-spacing:-.2px}
+  .promoItem .pDetail{font-size:13px;color:#8a8a8e;letter-spacing:-.1px}
+`;

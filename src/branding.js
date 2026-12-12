@@ -71,6 +71,22 @@ export const TOGGLES = {
  * the total catches someone checking what they paid; at the very bottom is
  * where supermarket vouchers usually print.
  */
+/**
+ * How a receipt looks.
+ *
+ * `classic` is the paper-till look: monospace, dashed rules, tight spacing.
+ * `modern` follows Apple's typographic conventions — the system font (real SF
+ * Pro on an iPhone, which is what most customers tap with), hairline rules,
+ * generous spacing and a single large figure for the amount.
+ *
+ * SF Pro itself is never shipped: Apple's licence does not permit hosting it,
+ * and the system stack gives the genuine article on Apple devices anyway.
+ */
+export const THEMES = {
+  modern: 'Modern',
+  classic: 'Classic till',
+};
+
 export const PROMO_SLOTS = {
   top: 'Above the items',
   afterTotal: 'Under the total',
@@ -106,6 +122,53 @@ export function cleanLabel(raw, key) {
  * which is why the form also sends a marker: without it, a post that simply
  * omits this section would read as "hide everything".
  */
+/** The receipt theme, or null for the default. */
+export function cleanTheme(raw) {
+  const v = String(raw ?? '').trim();
+  if (!Object.prototype.hasOwnProperty.call(THEMES, v)) return null;
+  return v === 'modern' ? null : v;
+}
+
+/**
+ * Promoted products shown on the receipt.
+ *
+ * Space a shop can sell, or use for its own lines. Capped at three: a receipt
+ * that is mostly advertising stops being a receipt, and the customer came for
+ * the thing they just bought.
+ */
+export function parsePromotions(body = {}) {
+  const titles = [].concat(body.promoItemTitle ?? []);
+  const details = [].concat(body.promoItemDetail ?? []);
+  const urls = [].concat(body.promoItemUrl ?? []);
+  const images = [].concat(body.promoItemImage ?? []);
+  const out = [];
+  for (let i = 0; i < titles.length && out.length < 3; i++) {
+    const title = String(titles[i] ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (!title) continue;
+    // Rethrown by row: "Offer link must be http or https" gives no clue which
+    // of three promotions the shop needs to fix.
+    const at = (fn, value, what) => {
+      try {
+        return fn(value);
+      } catch (e) {
+        if (e instanceof InvalidBranding) {
+          throw new InvalidBranding(`Promotion ${i + 1}: ${what} must be an http or https address.`);
+        }
+        throw e;
+      }
+    };
+    const url = at(cleanPromoUrl, urls[i], 'the link');
+    const image = at(cleanPromoUrl, images[i], 'the image');
+    out.push({
+      title,
+      detail: String(details[i] ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || null,
+      url,
+      image,
+    });
+  }
+  return out;
+}
+
 /** Where the offer sits, or null for the built-in position. */
 export function cleanPromoSlot(raw) {
   const v = String(raw ?? '').trim();
@@ -249,6 +312,8 @@ export function parseBranding(body = {}) {
     logoScale: cleanLogoScale(body.logoScale),
     promoUrl: cleanPromoUrl(body.promoUrl),
     promoSlot: cleanPromoSlot(body.promoSlot),
+    theme: cleanTheme(body.theme),
+    promotions: parsePromotions(body),
     headerLines: parseHeaderLines(body),
     ...parseLayout(body),
   };
@@ -350,6 +415,8 @@ export function parseBrandingForPreview(body = {}) {
     logoScale: safe(() => cleanLogoScale(body.logoScale), null),
     promoUrl: safe(() => cleanPromoUrl(body.promoUrl), null),
     promoSlot: safe(() => cleanPromoSlot(body.promoSlot), null),
+    theme: safe(() => cleanTheme(body.theme), null),
+    promotions: safe(() => parsePromotions(body), []),
     headerLines: safe(() => parseHeaderLines(body), []),
     ...safe(() => parseLayout(body), {}),
   };
@@ -386,13 +453,16 @@ export function previewLogoDataUrl(raw) {
 export function brandingFingerprint(b = {}) {
   const blank = (v) => (v === undefined || v === '' ? null : v);
   const keys = [
-    ...Object.keys(FIELDS), 'logoUrl', 'accentColour', 'vatRate', 'logoScale', 'promoUrl', 'promoSlot',
+    ...Object.keys(FIELDS), 'logoUrl', 'accentColour', 'vatRate', 'logoScale', 'promoUrl', 'promoSlot', 'theme',
     ...LAYOUT_KEYS,
   ].sort();
   const flat = keys.map((k) => [k, blank(b?.[k] ?? null)]);
   // Order matters: the header lines are printed top to bottom as given.
   const lines = Array.isArray(b?.headerLines) ? b.headerLines.map((l) => String(l ?? '')) : [];
-  return JSON.stringify([flat, lines]);
+  const promos = Array.isArray(b?.promotions)
+    ? b.promotions.map((p) => [p?.title ?? '', p?.detail ?? '', p?.url ?? '', p?.image ?? ''])
+    : [];
+  return JSON.stringify([flat, lines, promos]);
 }
 
 /** The saved style matching the live branding, or null if it matches none. */

@@ -74,7 +74,12 @@
 
   /** Mirrors the till-receipt layout: centred header, monospace body. */
   function draw(logo) {
-    var S = 2, W = 380, pad = 26, MONO = 'ui-monospace, Menlo, Consolas, monospace';
+    var S = 2, W = 380, pad = 26;
+    // The saved image has to match the page it came from. A modern receipt
+    // downloading as a monospace one is the same mismatch as the labels.
+    var MONO = d.theme === 'classic'
+      ? 'ui-monospace, Menlo, Consolas, monospace'
+      : '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif';
     var c = document.createElement('canvas');
     var x = c.getContext('2d');
 

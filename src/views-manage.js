@@ -2,7 +2,7 @@ import QRCode from 'qrcode';
 import { headerLinesOf } from './branding.js';
 
 import { esc, BASE_CSS, hIcon, cardUrl, tile } from './ui.js';
-import { ALIGNABLE, LABELS, TOGGLES, PROMO_SLOTS } from './branding.js';
+import { ALIGNABLE, LABELS, TOGGLES, PROMO_SLOTS, THEMES } from './branding.js';
 
 export const page = (title, shopId, active, body, { demo = false, role = 'owner', group = false } = {}) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -21,6 +21,10 @@ ${BASE_CSS}
          background:var(--purple-tint);color:#5b1578;padding:2px 8px;border-radius:999px;
          margin-left:7px;vertical-align:1px}
   tr.inUse td{background:var(--purple-wash)}
+  .promoRow{display:grid;grid-template-columns:1fr 1fr;gap:7px;padding:11px 0;
+            border-bottom:1px solid var(--line)}
+  .promoRow:last-of-type{border-bottom:0}
+  .promoRow input{width:100%;font-size:13.5px}
   .verdict{display:inline-block;font-size:13px;font-weight:600;padding:4px 11px;border-radius:999px}
   .verdict.good{background:#e8f5e9;color:#1b5e20}
   .verdict.warn{background:var(--amber-wash);color:var(--amber-ink)}
@@ -538,6 +542,41 @@ export function brandingPage({ shop, branding, previewHtml, notice, error, hasLo
            </div>
 
            <input type="hidden" name="layoutForm" value="1">
+           <div class="card acc-purple"><h2>${hIcon('brush')}Style</h2>
+             <p class="hint">Modern uses your customer's system font — real SF Pro on an iPhone,
+             which is what most people tap with. Classic is the paper-till look.</p>
+             <div class="seg" style="margin-bottom:4px">
+               ${Object.entries(THEMES).map(([value, label]) => {
+                 const on = (branding.theme ?? 'modern') === value;
+                 return `<label class="${on ? 'on' : ''}">
+                   <input type="radio" name="theme" value="${esc(value)}" ${on ? 'checked' : ''}>
+                   ${esc(label)}</label>`;
+               }).join('')}
+             </div>
+           </div>
+
+           <div class="card acc-green"><h2>${hIcon('bolt')}Promoted products</h2>
+             <p class="hint">Up to three, shown at the bottom of the receipt. Space you can sell to
+             a supplier, or use for your own lines. Leave a name blank to drop that row.</p>
+             ${[0, 1, 2].map((i) => {
+               const pr = (branding.promotions ?? [])[i] ?? {};
+               return `<div class="promoRow">
+                 <input name="promoItemTitle" value="${esc(pr.title ?? '')}" maxlength="60"
+                        placeholder="${i === 0 ? 'Fresh bakery' : 'Name'}">
+                 <input name="promoItemDetail" value="${esc(pr.detail ?? '')}" maxlength="80"
+                        placeholder="${i === 0 ? 'Baked in store every morning' : 'Detail (optional)'}">
+                 <input name="promoItemUrl" value="${esc(pr.url ?? '')}" maxlength="300"
+                        placeholder="Link (optional)">
+                 <input name="promoItemImage" value="${esc(pr.image ?? '')}" maxlength="300"
+                        placeholder="Image URL (optional)">
+               </div>`;
+             }).join('')}
+             <p class="hint" style="margin:4px 0 0">An image is loaded from wherever you point it,
+             so that host can see when a receipt was opened. Receipts carry nothing about the
+             customer either way, but a supplier's own image server is the one place something
+             could be counted.</p>
+           </div>
+
            <div class="card acc-purple"><h2>${hIcon('brush')}Layout</h2>
              <p class="hint">Where each block sits. A receipt is a narrow column on a phone, so
              these are the positions that hold at every screen width.</p>
