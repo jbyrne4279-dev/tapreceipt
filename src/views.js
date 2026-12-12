@@ -81,8 +81,9 @@ const shell = (title, body, accent = '#1a6fa8', theme = 'classic') => `<!doctype
   .promo{margin:16px 22px 0;padding:10px 12px;border-radius:4px;background:#f3f8fc;
          border:1px dashed ${accent};font-size:11.5px;text-align:center;line-height:1.5}
   .promo a{color:${accent};font-weight:700}
-  .vatCode{font-size:9.5px;color:#90a4ae;display:inline-block;width:9px;text-align:right}
-  td.unit{color:#6b8296;padding-right:10px}
+  .vatCode{font-size:9.5px;color:#90a4ae;width:12px;text-align:right;
+           vertical-align:baseline;padding-left:4px}
+  td.unit{color:#6b8296;padding-right:10px;padding-left:10px}
   th.r + th.r, td.r + td.r{padding-left:8px}
   table.pay td{font-size:11px;padding:2px 0;color:#5a7183}
   table.pay td.pk{width:92px;color:#90a4ae}
@@ -143,7 +144,8 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
   // On by default, as a paper till receipt has it: PRICE beside AMOUNT, even
   // where the two match. A shop that finds it noisy can switch it off.
   const showUnit = !branding.hideUnitPrice;
-  const cols = showUnit ? 4 : 3;
+  const anyVat = (r.items || []).some((i) => i.vatCode);
+  const cols = 2 + (showUnit ? 1 : 0) + 1 + (anyVat ? 1 : 0);
 
   // Width is set, not capped. max-width alone only shrinks: a logo narrower
   // than the box would ignore the slider entirely when dragged right, so
@@ -167,9 +169,9 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
           (i) => `<tr><td class="qty">${esc(i.qty)}</td>
                   <td>${esc(i.name)}</td>
                   ${showUnit ? `<td class="r unit">${money(i.unitPence, r.currency)}</td>` : ''}
-                  <td class="r">${money(i.unitPence * i.qty, r.currency)}${
-                    i.vatCode ? `<span class="vatCode">${esc(i.vatCode)}</span>` : ''
-                  }</td></tr>`,
+                  <td class="r">${money(i.unitPence * i.qty, r.currency)}</td>
+                  ${anyVat ? `<td class="vatCode">${esc(i.vatCode || '')}</td>` : ''}
+                  </tr>`,
         )
         .join('')
     : `<tr><td colspan="${cols}" style="color:#6b8296">${esc(lbl('labelNoItems'))}</td></tr>`;
@@ -207,11 +209,13 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
     : '';
 
   const vat = vatFromGross(r.amountPence, branding.vatRate);
+  const leadCols = 2 + (showUnit ? 1 : 0);
+  const tailCell = anyVat ? '<td></td>' : '';
   const vatRow = vat
-    ? `<tr class="vat"><td colspan="2">${esc(
+    ? `<tr class="vat"><td colspan="${leadCols}">${esc(
         lbl('labelVat').replace('{rate}', String(branding.vatRate)),
       )}</td>
-       <td class="r">${money(vat, r.currency)}</td></tr>`
+       <td class="r">${money(vat, r.currency)}</td>${tailCell}</tr>`
     : '';
 
   let banner = '';
@@ -314,11 +318,12 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
        <table>
          <thead><tr><th colspan="2">${esc(lbl('labelItemsCol'))}</th>
              ${showUnit ? `<th class="r">${esc(lbl('labelPriceCol'))}</th>` : ''}
-             <th class="r">${esc(lbl('labelAmountCol'))}</th></tr></thead>
+             <th class="r">${esc(lbl('labelAmountCol'))}</th>
+             ${anyVat ? '<th></th>' : ''}</tr></thead>
          <tbody>
            ${rows}
-           <tr class="balance"><td colspan="2">${esc(lbl('labelTotal'))}</td>
-               <td class="r">${money(r.amountPence, r.currency)}</td></tr>
+           <tr class="balance"><td colspan="${leadCols}">${esc(lbl('labelTotal'))}</td>
+               <td class="r">${money(r.amountPence, r.currency)}</td>${tailCell}</tr>
            ${vatRow}
          </tbody>
        </table>
@@ -416,7 +421,6 @@ const MODERN_CSS = `
   .refund{margin:0 24px 16px;border-radius:12px;padding:12px 14px;font-size:13px;letter-spacing:-.1px}
   .acts{gap:10px;padding:10px 24px 28px}
   .acts button{font-size:16px;font-weight:600;padding:14px 8px;border-radius:12px;letter-spacing:-.2px}
-  .vatCode{width:10px}
   td.unit{padding-right:12px}
   .promos{margin:20px 24px 0;gap:10px}
   .promoItem{padding:12px 14px;border-radius:14px;background:#f2f2f7;border:0;gap:13px}

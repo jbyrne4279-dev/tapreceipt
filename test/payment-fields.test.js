@@ -133,16 +133,24 @@ test('the no-items row spans the table whether or not the price column is on', (
   assert.match(receiptPage(bare, 'M', { hideUnitPrice: true }), /colspan="3"/);
 });
 
-test('the VAT code trails the amount, not the item name', () => {
-  // Beside the name it wrapped onto its own line on a narrow phone, and paper
-  // puts it after the amount anyway.
+test('the VAT code is its own column after the amount', () => {
+  // Inline in the amount cell it pushed past the card padding and clipped on
+  // a 390px phone; as a column the table reserves the width.
   const html = render();
-  assert.match(html, /£8\.00<span class="vatCode">F<\/span>/);
-  assert.ok(!/PEPPERONI PIZZA<\/td>\s*<td[^>]*>\s*<span class="vatCode"/.test(html));
+  assert.match(html, /£8\.00<\/td>\s*<td class="vatCode">F<\/td>/);
+  assert.ok(!/PEPPERONI PIZZA<\/td>\s*<td class="vatCode"/.test(html));
+});
+
+test('the totals line up under the amount column', () => {
+  // The label spans everything left of AMOUNT, so the figure sits beneath it
+  // rather than in the unit price column.
+  const withUnit = render();
+  assert.match(withUnit, /class="balance"><td colspan="3">/);
+  assert.match(render({ hideUnitPrice: true }), /class="balance"><td colspan="2">/);
 });
 
 test('an item with no VAT code renders no empty marker', () => {
   const plain = { ...receipt, items: [{ name: 'Milk', unitPence: 135, qty: 1 }] };
   // Scoped to the markup: the stylesheet names the class regardless.
-  assert.ok(!/<span class="vatCode">/.test(receiptPage(plain, 'M', {})));
+  assert.ok(!/<td class="vatCode">/.test(receiptPage(plain, 'M', {})));
 });

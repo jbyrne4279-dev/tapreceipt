@@ -74,15 +74,17 @@ test('a post without the layout form leaves every toggle alone', () => {
 
 test('the standard wording is unchanged when nothing is set', () => {
   const html = render({});
-  assert.match(html, /class="balance"[^>]*><td colspan="2">BALANCE DUE/);
+  assert.match(html, /class="balance"[^>]*><td colspan="\d+">BALANCE DUE/);
   assert.match(html, /Number of items:/);
   assert.match(html, /Receipt no\./);
 });
 
 test('custom wording replaces the standard wording outright', () => {
   const html = render({ labelTotal: 'TOTAL TO PAY', labelCode: 'Ref' });
-  assert.match(html, /class="balance"[^>]*><td colspan="2">TOTAL TO PAY/);
-  assert.ok(!/<td colspan="2">BALANCE DUE/.test(html));
+  assert.match(html, /class="balance"[^>]*><td colspan="\d+">TOTAL TO PAY/);
+  // Scoped to the table cell: the save-as-image script carries the default
+  // labels too, and is overridden there by the shop's.
+  assert.ok(!/<td colspan="\d+">BALANCE DUE/.test(html));
   assert.match(html, /class="code">Ref /);
 });
 
