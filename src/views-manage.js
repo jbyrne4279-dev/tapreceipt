@@ -1,10 +1,10 @@
 import QRCode from 'qrcode';
 import { headerLinesOf } from './branding.js';
 
-import { esc, BASE_CSS, hIcon, cardUrl } from './ui.js';
+import { esc, BASE_CSS, hIcon, cardUrl, tile } from './ui.js';
 import { ALIGNABLE, LABELS, TOGGLES, PROMO_SLOTS } from './branding.js';
 
-export const page = (title, shopId, active, body, { demo = false, role = 'owner' } = {}) => `<!doctype html>
+export const page = (title, shopId, active, body, { demo = false, role = 'owner', group = false } = {}) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
@@ -43,7 +43,7 @@ ${BASE_CSS}
   <h1>${esc(title)}</h1>
   <div class="sub">${esc(shopId)} &middot; <a href="/admin/${encodeURIComponent(shopId)}/logout">Sign out</a></div>
   <nav>
-    ${role === 'staff' ? `
+    ${group ? '' : role === 'staff' ? `
       <a href="/admin/${encodeURIComponent(shopId)}/lookup" class="${active === 'lookup' ? 'on' : ''}">Receipt lookup</a>
     ` : `
     <a href="/admin/${encodeURIComponent(shopId)}" class="${active === 'overview' ? 'on' : ''}">Overview</a>
@@ -1130,4 +1130,67 @@ export function lookupPage({ shop, query = '', results = null, role = 'owner', n
      </div>
      ${body}`,
     { role });
+}
+
+/* ------------------------------------------------------ group view --- */
+
+/**
+ * Every branch on one page.
+ *
+ * Sorted by takings rather than alphabetically: the question head office opens
+ * this to answer is which branches are doing well, and a name sort buries that.
+ * Collection rate is the figure that is actually comparable between branches —
+ * takings mostly tell you which shop is biggest.
+ */
+export function groupPage({ group, rows, notice }) {
+  const money = (p) => `£${(p / 100).toLocaleString('en-GB', { minimumFractionDigits: 2 })}`;
+  const totals = rows.reduce((a, r) => ({
+    count: a.count + r.count, claimed: a.claimed + r.claimed, totalPence: a.totalPence + r.totalPence,
+  }), { count: 0, claimed: 0, totalPence: 0 });
+  const groupRate = totals.count ? Math.round((totals.claimed / totals.count) * 100) : null;
+
+  const best = rows.filter((r) => r.rate !== null).sort((a, b) => b.rate - a.rate)[0];
+  const worst = rows.filter((r) => r.rate !== null).sort((a, b) => a.rate - b.rate)[0];
+
+  const body = rows.length
+    ? `<table>
+         <thead><tr><th>Branch</th><th style="text-align:right">Receipts</th>
+           <th style="text-align:right">Collected</th><th style="text-align:right">Value</th><th></th></tr></thead>
+         <tbody>${rows.map((r) => `<tr>
+           <td><strong>${esc(r.name)}</strong></td>
+           <td style="text-align:right">${esc(r.count)}</td>
+           <td style="text-align:right">${r.rate === null ? '<span class="muted">—</span>'
+             : `${esc(r.rate)}%`}</td>
+           <td style="text-align:right">${esc(money(r.totalPence))}</td>
+           <td style="text-align:right">
+             <a href="/admin/${encodeURIComponent(r.shopId)}"><button class="ghost"
+                style="font-size:13px;padding:6px 12px">Open</button></a></td>
+         </tr>`).join('')}</tbody>
+       </table>`
+    : `<p class="muted" style="margin:0">No branches in this group yet.</p>`;
+
+  return page(`${group.name} — head office`, '', 'group',
+    `${notice ? `<div class="ok">${esc(notice)}</div>` : ''}
+     <div class="card acc-blue">
+       <h2>${hIcon('chart')}Last 30 days across ${esc(rows.length)} ${rows.length === 1 ? 'branch' : 'branches'}</h2>
+       <div class="tiles">
+         ${tile('receipt', totals.count, 'Receipts issued', 'blue')}
+         ${tile('pound', money(totals.totalPence), 'Value covered', 'green')}
+         ${tile('chart', groupRate === null ? '—' : `${groupRate}%`, 'Collected', 'purple')}
+       </div>
+     </div>
+
+     <div class="card acc-blue">
+       <h2>${hIcon('card')}Branches</h2>
+       <p class="hint">Sorted by takings. Collection rate is the figure worth comparing — takings
+       mostly tell you which branch is biggest.</p>
+       ${body}
+       ${best && worst && best.shopId !== worst.shopId && best.rate - worst.rate >= 10
+         ? `<p class="hint" style="margin:14px 0 0"><strong>${esc(best.name)}</strong> collects
+            ${esc(best.rate - worst.rate)} points more of its receipts than
+            <strong>${esc(worst.name)}</strong>. Usually that is where the card sits on the counter,
+            or whether staff mention it.</p>`
+         : ''}
+     </div>`,
+    { group: true });
 }

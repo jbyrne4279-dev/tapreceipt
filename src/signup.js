@@ -1,11 +1,17 @@
 import express from 'express';
 import { randomBytes } from 'node:crypto';
-import { createShop, shopIdExists, findToken, touchToken, audit } from './db.js';
-import { hashToken, setSessionCookie } from './auth.js';
+import {
+  createShop, shopIdExists, findToken, touchToken, audit, findGroupByToken,
+  getGroup, groupSummary,
+} from './db.js';
+import {
+  hashToken, setSessionCookie, setGroupSessionCookie, requireGroupSession, clearSessionCookie,
+} from './auth.js';
 import {
   landingPage, signupPage, signupDonePage, privacyPage, termsPage,
-  loginPortalPage, supportPage, recoverStartPage,
+  loginPortalPage, supportPage, recoverStartPage, groupLoginPage,
 } from './views-public.js';
+import { groupPage } from './views-manage.js';
 import { rateLimit } from './ratelimit.js';
 
 /** "Mike's Corner Shop!" -> "mikes-corner-shop" */
@@ -50,6 +56,46 @@ export function signupRouter() {
   r.get('/terms', (_req, res) => res.send(termsPage()));
   r.get('/support', (_req, res) =>
     res.send(supportPage({ supportEmail: (process.env.SUPPORT_EMAIL ?? '').trim() || null })));
+
+  /* ------------------------------------------------- head office --- */
+
+  r.get('/group/login', (_req, res) =>
+    res.set('Cache-Control', 'no-store').send(groupLoginPage()));
+
+  r.post(
+    '/group/login',
+    rateLimit({ windowMs: 15 * 60 * 1000, max: 10 }),
+    async (req, res, next) => {
+      try {
+        const token = String(req.body?.token ?? '');
+        const group = token ? await findGroupByToken(hashToken(token)) : null;
+        if (!group) {
+          return res.status(401).set('Cache-Control', 'no-store')
+            .send(groupLoginPage({ error: 'That token was not recognised.' }));
+        }
+        setGroupSessionCookie(res, group.id, group.name);
+        res.redirect(302, `/group/${encodeURIComponent(group.id)}`);
+      } catch (e) {
+        next(e);
+      }
+    },
+  );
+
+  r.get('/group/:groupId', requireGroupSession, async (req, res, next) => {
+    try {
+      const group = await getGroup(req.groupId);
+      if (!group) return res.redirect(302, '/group/login');
+      const rows = await groupSummary(req.groupId);
+      res.set('Cache-Control', 'no-store').send(groupPage({ group, rows }));
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  r.get('/group/logout', (_req, res) => {
+    clearSessionCookie(res);
+    res.redirect(302, '/group/login');
+  });
 
   /* ------------------------------------------------ sign-in portal --- */
 

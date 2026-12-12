@@ -41,6 +41,26 @@ export function issueSession(shopId, actor = {}) {
   return `${encoded}.${sig}`;
 }
 
+/**
+ * A session for a whole group.
+ *
+ * Head office should not have to collect a token per branch, so this opens the
+ * group view and every shop inside it. Which shops those are is resolved from
+ * the database on each request rather than baked into the cookie: a branch
+ * sold or closed must stop being reachable immediately, not when the cookie
+ * happens to expire.
+ */
+export function issueGroupSession(groupId, name) {
+  const body = {
+    g: groupId,
+    n: name ?? null,
+    e: Math.floor(Date.now() / 1000) + MAX_AGE_SECONDS,
+  };
+  const encoded = Buffer.from(JSON.stringify(body), 'utf8').toString('base64url');
+  const sig = createHmac('sha256', sessionSecret()).update(encoded).digest('hex');
+  return `${encoded}.${sig}`;
+}
+
 export function readSession(value) {
   if (typeof value !== 'string') return null;
   const i = value.lastIndexOf('.');
@@ -57,7 +77,11 @@ export function readSession(value) {
   } catch {
     return null;
   }
-  if (!body?.s || !body?.e || Number(body.e) * 1000 < Date.now()) return null;
+  if (!body?.e || Number(body.e) * 1000 < Date.now()) return null;
+  if (body.g) {
+    return { groupId: body.g, groupName: body.n ?? null, shopId: null, role: 'owner' };
+  }
+  if (!body?.s) return null;
   // Anything that is not exactly 'owner' is treated as staff. A tampered or
   // pre-roles cookie therefore lands on the lesser privilege, not the greater
   // one — except that the signature already makes tampering impossible, so
@@ -90,20 +114,68 @@ export function setSessionCookie(res, shopId, actor = {}) {
   );
 }
 
+/**
+ * A group session has to reach both /group and /admin, so unlike a shop
+ * session it is not scoped to /admin. SameSite stays Strict: the cookie is
+ * still what authorises form posts.
+ */
+export function setGroupSessionCookie(res, groupId, name) {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.append(
+    'Set-Cookie',
+    `${COOKIE}=${issueGroupSession(groupId, name)}; HttpOnly; Path=/; SameSite=Strict; Max-Age=${MAX_AGE_SECONDS}${secure}`,
+  );
+}
+
 export function clearSessionCookie(res) {
   res.append('Set-Cookie', `${COOKIE}=; HttpOnly; Path=/admin; SameSite=Strict; Max-Age=0`);
 }
 
 /** Express middleware: requires a valid session matching :shopId in the path. */
+/**
+ * Resolves a group's member shops. Injected so auth does not import the
+ * database directly, and so a test can drive it without one.
+ */
+let groupMembers = async () => [];
+export function setGroupMemberLookup(fn) { groupMembers = fn; }
+
 export function requireShopSession(req, res, next) {
   const session = readSession(parseCookies(req.headers.cookie)[COOKIE]);
-  if (!session || session.shopId !== req.params.shopId) {
-    return res.redirect(302, `/admin/${encodeURIComponent(req.params.shopId)}/login`);
+  const deny = () => res.redirect(302, `/admin/${encodeURIComponent(req.params.shopId)}/login`);
+  if (!session) return deny();
+
+  if (session.groupId) {
+    // Membership is checked live, so a branch removed from a group stops being
+    // reachable on the next request rather than when the cookie expires.
+    return groupMembers(session.groupId)
+      .then((ids) => {
+        if (!ids.includes(req.params.shopId)) return deny();
+        req.shopId = req.params.shopId;
+        req.actor = session.groupName ? `${session.groupName} (head office)` : 'Head office';
+        req.tokenId = null;
+        req.role = 'owner';
+        req.groupId = session.groupId;
+        next();
+      })
+      .catch(next);
   }
+
+  if (session.shopId !== req.params.shopId) return deny();
   req.shopId = session.shopId;
   req.actor = session.label ?? 'Owner';
   req.tokenId = session.tokenId ?? null;
   req.role = session.role ?? 'owner';
+  next();
+}
+
+/** Guards the group view itself. */
+export function requireGroupSession(req, res, next) {
+  const session = readSession(parseCookies(req.headers.cookie)[COOKIE]);
+  if (!session?.groupId || session.groupId !== req.params.groupId) {
+    return res.redirect(302, '/group/login');
+  }
+  req.groupId = session.groupId;
+  req.groupName = session.groupName ?? null;
   next();
 }
 

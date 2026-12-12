@@ -320,3 +320,22 @@ export const recoverStartPage = ({ error } = {}) =>
        <p class="muted"><a href="/login">Back to sign in</a></p>
      </div>`,
   );
+
+/* ------------------------------------------------------ group view --- */
+
+export const groupLoginPage = ({ error } = {}) =>
+  shell('Head office sign-in — TapReceipt',
+    `<div class="narrow">
+       <h1 style="font-size:26px;margin:0 0 6px">Head office</h1>
+       <p class="muted" style="margin-top:0">One sign-in for every branch.</p>
+       <div class="card acc-blue">
+         ${error ? `<div class="err">${esc(error)}</div>` : ''}
+         <form method="post" action="/group/login">
+           <label for="token">Group access token</label>
+           <input id="token" name="token" type="password" required autocomplete="current-password"
+                  placeholder="&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;">
+           <button type="submit" style="width:100%">Sign in</button>
+         </form>
+       </div>
+       <p class="muted">Signing in to a single shop? <a href="/login">Use the shop sign-in</a>.</p>
+     </div>`);

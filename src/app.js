@@ -22,11 +22,15 @@ import { rateLimit } from './ratelimit.js';
 import { receiptPage, messagePage } from './views.js';
 import { adminRouter } from './admin.js';
 import { shopFromHost } from './hosts.js';
+import { setGroupMemberLookup } from './auth.js';
+import { groupShopIds } from './db.js';
 import { signupRouter } from './signup.js';
 
 const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
 const CARD_ID_RE = /^[A-Za-z0-9_-]{8,32}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+setGroupMemberLookup(groupShopIds);
 
 export function createApp() {
   const app = express();

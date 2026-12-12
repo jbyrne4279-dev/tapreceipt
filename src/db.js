@@ -40,6 +40,7 @@ const mem = {
   styles: new Map(),
   cards: new Map(),
   collisions: new Map(),
+  groups: new Map(),
 };
 
 export function resetMemory() {
@@ -58,6 +59,7 @@ export function resetMemory() {
   mem.blocks = new Map();
   mem.cards = new Map();
   mem.collisions = new Map();
+  mem.groups = new Map();
 }
 
 /** Test/dev helper: create a shop in memory. */
@@ -1347,4 +1349,85 @@ export async function setSubdomain(shopId, subdomain) {
 export function _setSubdomain(shopId, subdomain) {
   const s = mem.shops.get(shopId);
   if (s) s.subdomain = subdomain;
+}
+
+/* ---------------------------------------------------------- groups --- */
+
+export async function createGroup(name, tokenHash) {
+  const id = randomUUID();
+  if (!sb) {
+    mem.groups.set(id, { id, name, token_hash: tokenHash, created_at: new Date().toISOString() });
+    return { id, name };
+  }
+  const { data, error } = await sb
+    .from('shop_groups').insert({ name, token_hash: tokenHash }).select('id, name').single();
+  if (error) throw error;
+  return data;
+}
+
+export async function findGroupByToken(tokenHash) {
+  if (!sb) {
+    const g = [...mem.groups.values()].find((x) => x.token_hash === tokenHash);
+    return g ? { id: g.id, name: g.name } : null;
+  }
+  const { data, error } = await sb
+    .from('shop_groups').select('id, name').eq('token_hash', tokenHash).maybeSingle();
+  if (error) throw error;
+  return data ?? null;
+}
+
+export async function getGroup(groupId) {
+  if (!sb) {
+    const g = mem.groups.get(groupId);
+    return g ? { id: g.id, name: g.name } : null;
+  }
+  const { data, error } = await sb
+    .from('shop_groups').select('id, name').eq('id', groupId).maybeSingle();
+  if (error) throw error;
+  return data ?? null;
+}
+
+export async function setShopGroup(shopId, groupId) {
+  if (!sb) {
+    const s = mem.shops.get(shopId);
+    if (s) s.group_id = groupId;
+    return;
+  }
+  const { error } = await sb.from('shops').update({ group_id: groupId }).eq('shop_id', shopId);
+  if (error) throw error;
+}
+
+/** Shop ids in a group. Used to decide whether a group token opens a shop. */
+export async function groupShopIds(groupId) {
+  if (!groupId) return [];
+  if (!sb) {
+    return [...mem.shops.values()].filter((s) => s.group_id === groupId).map((s) => s.shop_id);
+  }
+  const { data, error } = await sb.from('shops').select('shop_id').eq('group_id', groupId);
+  if (error) throw error;
+  return data.map((r) => r.shop_id);
+}
+
+/**
+ * Each branch's last 30 days, for the group view.
+ *
+ * One pass per shop rather than a join: the figures already have a helper that
+ * both views share, so a change to what "collected" means cannot drift between
+ * the branch dashboard and the group one.
+ */
+export async function groupSummary(groupId) {
+  const ids = await groupShopIds(groupId);
+  const rows = [];
+  for (const shopId of ids) {
+    const [shop, stats] = await Promise.all([getShop(shopId), getShopStats(shopId)]);
+    rows.push({
+      shopId,
+      name: shop?.name ?? shopId,
+      count: stats.count,
+      claimed: stats.claimed,
+      totalPence: stats.totalPence,
+      rate: stats.count ? Math.round((stats.claimed / stats.count) * 100) : null,
+    });
+  }
+  return rows.sort((a, b) => b.totalPence - a.totalPence);
 }
