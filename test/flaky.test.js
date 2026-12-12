@@ -129,3 +129,63 @@ test('the receipt is compressed on the wire', async () => {
     `expected well under half of ${plain.bytes}, got ${gzip.bytes}`);
   assert.ok(gzip.bytes < 8000, `receipt should stay under 8KB on the wire, got ${gzip.bytes}`);
 });
+
+/* ------------------------------ the response that never reached the phone --- */
+
+/** Its own till, so a receipt left unclaimed by an earlier test cannot be
+ *  picked up here and make a failure look like a pass. */
+let lostCard;
+const lostUrl = () => `${base}/r/f1/till-lost/${lostCard.card_id}`;
+const lostSale = (pence, txn) => sale(pence, txn, 'till-lost');
+test('set up an isolated till', async () => {
+  lostCard = (await issueCard('f1', 'till-lost')).card;
+});
+
+test('a claim whose response was lost releases the receipt', async () => {
+  // The destructive case, and the one the cookie cannot reach: the request
+  // arrives, the receipt is claimed, and the redirect never gets back. No
+  // cookie was set either, because the cookie rides on that same response.
+  const { receipt } = await lostSale(1850, 'lost-response');
+
+  // The tap happens; pretend nothing came back. No cookie is kept.
+  const tap = await fetch(lostUrl(), { redirect: 'manual' });
+  assert.equal(tap.headers.get('location'), `/receipt/${receipt.id}`);
+
+  // Immediately after, the receipt is still held — a stranger must not get it.
+  assert.equal((await fetch(lostUrl(), { redirect: 'manual' })).status, 404);
+
+  // Once the grace passes with no delivery, the receipt comes back.
+  const { _setClaimedAt } = await import('../src/db.js');
+  _setClaimedAt(receipt.id, new Date(Date.now() - 60_000).toISOString());
+
+  const retry = await fetch(lostUrl(), { redirect: 'manual' });
+  assert.equal(retry.status, 302, 'an undelivered receipt must be reclaimable');
+  assert.equal(retry.headers.get('location'), `/receipt/${receipt.id}`);
+});
+
+test('a receipt that was actually delivered is never taken back', async () => {
+  // The protection that matters: once a customer is holding their receipt, no
+  // later tap at that till can take it from them.
+  const { receipt } = await lostSale(640, 'delivered-1');
+  const tap = await fetch(lostUrl(), { redirect: 'manual' });
+  await fetch(base + tap.headers.get('location'));   // the page loads
+
+  const { _setClaimedAt } = await import('../src/db.js');
+  _setClaimedAt(receipt.id, new Date(Date.now() - 60_000).toISOString());
+
+  const after = await fetch(lostUrl(), { redirect: 'manual' });
+  assert.equal(after.status, 404, 'a delivered receipt stays with its owner');
+});
+
+test('a refresh does not keep pushing the delivery time forward', async () => {
+  // Stamping on every view would mean a receipt could never be released.
+  const { receipt } = await lostSale(300, 'refresh-stamp');
+  const tap = await fetch(lostUrl(), { redirect: 'manual' });
+  const url = base + tap.headers.get('location');
+  await fetch(url);
+  const { getReceipt } = await import('../src/db.js');
+  const first = (await getReceipt(receipt.id)).receipt.deliveredAt;
+  await new Promise((r) => setTimeout(r, 20));
+  await fetch(url);
+  assert.equal((await getReceipt(receipt.id)).receipt.deliveredAt, first);
+});

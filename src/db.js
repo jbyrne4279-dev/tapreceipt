@@ -105,6 +105,7 @@ const toApi = (r) =>
     createdAt: r.created_at,
     expiresAt: r.expires_at,
     claimedAt: r.claimed_at ?? null,
+    deliveredAt: r.delivered_at ?? null,
     refundedAt: r.refunded_at ?? null,
     refundedPence: r.refunded_pence ?? null,
   };
@@ -475,15 +476,27 @@ export async function insertReceipt(r) {
 }
 
 /** Hands the newest unclaimed receipt at a till to one tapper, or null. */
+/**
+ * How long a claim may go undelivered before the receipt is released.
+ *
+ * Longer than any page load that is going to succeed, so a receipt is never
+ * taken back from the phone already showing it.
+ */
+export const UNDELIVERED_GRACE_MS = 45_000;
+
 export async function claimLatestForTill(shopId, tillId, windowSeconds) {
   if (!sb) {
     const cutoff = Date.now() - windowSeconds * 1000;
+    // A claim with no delivery after 45 seconds is treated as failed: the
+    // redirect evidently never reached the phone, so the receipt goes back.
+    const stale = Date.now() - UNDELIVERED_GRACE_MS;
     const row = mem.receipts
       .filter(
         (x) =>
           x.shop_id === shopId &&
           x.till_id === tillId &&
-          !x.claimed_at &&
+          (!x.claimed_at
+            || (!x.delivered_at && new Date(x.claimed_at).getTime() < stale)) &&
           new Date(x.created_at).getTime() > cutoff,
       )
       .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
@@ -1345,6 +1358,12 @@ export async function setSubdomain(shopId, subdomain) {
   return { ok: true };
 }
 
+/** Test-only: backdates a claim so the undelivered grace can be exercised. */
+export function _setClaimedAt(receiptId, iso) {
+  const row = mem.receipts.find((x) => x.id === receiptId);
+  if (row) row.claimed_at = iso;
+}
+
 /** Test-only: sets a subdomain on an in-memory shop. */
 export function _setSubdomain(shopId, subdomain) {
   const s = mem.shops.get(shopId);
@@ -1430,4 +1449,22 @@ export async function groupSummary(groupId) {
     });
   }
   return rows.sort((a, b) => b.totalPence - a.totalPence);
+}
+
+/**
+ * Records that a receipt page actually reached someone.
+ *
+ * Only the first delivery is stamped: a refresh must not keep pushing the
+ * moment forward, or a receipt could never be released after a failed claim.
+ */
+export async function markDelivered(receiptId) {
+  if (!sb) {
+    const row = mem.receipts.find((x) => x.id === receiptId);
+    if (row && !row.delivered_at) row.delivered_at = new Date().toISOString();
+    return;
+  }
+  const { error } = await sb
+    .from('receipts').update({ delivered_at: new Date().toISOString() })
+    .eq('id', receiptId).is('delivered_at', null);
+  if (error) console.error('markDelivered failed', error);
 }

@@ -54,6 +54,7 @@ create table if not exists receipts (
   items           jsonb not null default '[]'::jsonb,
   created_at      timestamptz not null default now(),
   claimed_at      timestamptz,
+  delivered_at    timestamptz,
   expires_at      timestamptz not null default (now() + interval '30 days'),
   unique (provider, provider_txn_id)
 );
@@ -80,8 +81,12 @@ as $$
      select id from receipts
       where shop_id = p_shop
         and till_id = p_till
-        and claimed_at is null
         and created_at > now() - make_interval(secs => p_window_seconds)
+        and (
+          claimed_at is null
+          -- Claimed but never delivered: the previous response did not arrive.
+          or (delivered_at is null and claimed_at < now() - interval '45 seconds')
+        )
       order by created_at desc
       limit 1
       for update skip locked

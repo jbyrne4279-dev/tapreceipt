@@ -7,6 +7,7 @@ import {
   noteUnmappedDevice,
   getCard,
   detectCollision,
+  markDelivered,
   shopBySubdomain,
   insertReceipt,
   claimLatestForTill,
@@ -289,6 +290,9 @@ export function createApp() {
       const branding = logo
         ? { ...stored, logoUrl: `/logo/${receipt.shopId}?v=${logo.etag}` }
         : stored;
+      // Confirms the claim actually landed. Until this, the claim is
+      // provisional and the receipt can be re-claimed by another tap.
+      await markDelivered(receipt.id);
       res
         .set('Cache-Control', 'private, max-age=300')
         .send(receiptPage(receipt, shopName, branding));

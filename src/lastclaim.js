@@ -18,7 +18,11 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const COOKIE = 'tr_last';
-const MAX_AGE_SECONDS = 15 * 60;
+// Kept for a week rather than minutes. It costs nothing: a genuine new
+// purchase is always claimed first and only falls back to this, and the cookie
+// is on the customer's own phone naming a receipt they were already given. A
+// short life only meant losing the receipt sooner.
+const MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
 
 const secret = () =>
   process.env.SESSION_SECRET?.trim() || 'tapreceipt-dev-only-not-for-production';
