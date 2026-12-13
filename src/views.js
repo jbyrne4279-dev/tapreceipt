@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { vatFromGross, headerLinesOf, labelFor, alignFor, PROMO_SLOTS, THEMES } from './branding.js';
 import bwip from 'bwip-js';
 
@@ -13,6 +14,14 @@ import bwip from 'bwip-js';
  * Never allowed to break a receipt: a barcode that will not render is left
  * out, because the receipt matters and the barcode is a convenience.
  */
+/** Printed by the page and by the saved image alike, so they live here and
+ *  travel to the browser in the payload rather than being typed out twice. */
+export const PAY_LABELS = {
+  aid: 'AID', pan: 'PAN', account: 'Account', authcode: 'Auth code',
+  merchant: 'Merchant', terminal: 'Terminal', reference: 'Reference',
+};
+export const KEEP_UNTIL = 'Available until';
+
 function barcodeSvg(code) {
   if (!code) return '';
   try {
@@ -43,7 +52,18 @@ const money = (pence, currency = 'GBP') =>
 // Read verbatim from its own file. It must NOT be inlined in a template
 // literal: that strips every backslash, which silently broke the regexes in
 // the filename sanitiser.
-const RECEIPT_SCRIPT = readFileSync(new URL('./receipt-client.js', import.meta.url), 'utf8');
+/**
+ * The save-and-share script, served as its own file rather than inlined.
+ *
+ * It is byte-identical on every receipt of every shop and was five of the
+ * nine kilobytes each tap cost. The URL carries a hash of the contents, so it
+ * can be cached forever and a deploy still reaches people immediately.
+ */
+export const RECEIPT_SCRIPT = readFileSync(
+  new URL('./receipt-client.js', import.meta.url), 'utf8',
+);
+export const RECEIPT_SCRIPT_URL = `/receipt-${createHash('sha256')
+  .update(RECEIPT_SCRIPT).digest('hex').slice(0, 12)}.js`;
 
 const shell = (title, body, accent = '#1a6fa8', theme = 'classic') => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -194,15 +214,15 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
            <tbody>
              ${payRow(lbl('labelTender'), [pay.funding, pay.brand].filter(Boolean)
                .join(' ').toUpperCase() || pay.method)}
-             ${payRow('AID', pay.aid)}
-             ${payRow('PAN', pay.last4
+             ${payRow(PAY_LABELS.aid, pay.aid)}
+             ${payRow(PAY_LABELS.pan, pay.last4
                ? `\u2022\u2022\u2022\u2022 ${pay.last4}${pay.entry ? `  ${pay.entry.toUpperCase()}` : ''}`
                : null)}
-             ${payRow('Account', pay.accountType)}
-             ${payRow('Auth code', pay.authCode)}
-             ${payRow('Merchant', pay.merchantId)}
-             ${payRow('Terminal', pay.terminalId)}
-             ${payRow('Reference', pay.reference)}
+             ${payRow(PAY_LABELS.account, pay.accountType)}
+             ${payRow(PAY_LABELS.authcode, pay.authCode)}
+             ${payRow(PAY_LABELS.merchant, pay.merchantId)}
+             ${payRow(PAY_LABELS.terminal, pay.terminalId)}
+             ${payRow(PAY_LABELS.reference, pay.reference)}
            </tbody>
          </table>
        </div>`
@@ -282,18 +302,37 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
     total: r.amountPence,
     vat: vat ? { amount: vat, rate: branding.vatRate } : null,
     footer: branding.footerText ?? null,
+    showUnit,
+    anyVat,
+    payment: pay,
+    returns: branding.returnsPolicy ?? null,
+    promoText: branding.promoText ?? null,
+    promotions,
+    until,
+    // Whether to draw the barcode. The bars themselves are read off the page
+    // the customer is looking at, rather than sent a second time in here.
+    barcode: Boolean(r.code && !branding.hideBarcode),
     labels: {
       itemsCol: lbl('labelItemsCol'),
       amountCol: lbl('labelAmountCol'),
+      priceCol: lbl('labelPriceCol'),
+      tender: lbl('labelTender'),
+      pay: PAY_LABELS,
+      // Only the wording that will actually be drawn. Sending a label for a
+      // block the shop has switched off puts that text in the response of a
+      // receipt that does not show it.
+      ...(branding.hideKeep ? {} : { keep: lbl('labelKeep') }),
+      ...(branding.hideKeep || !until ? {} : { keepUntil: KEEP_UNTIL }),
       total: lbl('labelTotal'),
       vat: lbl('labelVat'),
-      itemCount: lbl('labelItemCount'),
-      code: lbl('labelCode'),
+      ...(branding.hideItemCount ? {} : { itemCount: lbl('labelItemCount') }),
+      ...(branding.hideCode ? {} : { code: lbl('labelCode') }),
       noItems: lbl('labelNoItems'),
     },
     hide: {
       itemCount: Boolean(branding.hideItemCount),
       code: Boolean(branding.hideCode),
+      keep: Boolean(branding.hideKeep),
     },
     logoScale: Number(branding.logoScale) || null,
     logoUrl:
@@ -347,7 +386,7 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
        ${branding.hideKeep
          ? ''
          : `<p class="note">${esc(lbl('labelKeep'))}${
-             until ? `<br>Available until ${esc(until)}.` : ''
+             until ? `<br>${esc(KEEP_UNTIL)} ${esc(until)}.` : ''
            }</p>`}
      </div>
      ${slot === 'bottom' ? promo : ''}
@@ -362,7 +401,7 @@ export function receiptPage(r, shopName, branding = {}, { preview = false } = {}
        preview
          ? ''
          : `<script type="application/json" id="receiptData">${payload.replace(/</g, '\\u003c')}</script>
-     <script>${RECEIPT_SCRIPT}</script>
+     <script src="${RECEIPT_SCRIPT_URL}" defer></script>
      <script>
        // Keeps this receipt readable later with no signal. Registered from the
        // receipt page only, and quietly skipped where it is unsupported or

@@ -13,7 +13,11 @@
  * from a cache.
  */
 const CACHE = 'tapreceipt-v1';
-const MINE = (url) => url.pathname.startsWith('/receipt/') || url.pathname.startsWith('/logo/');
+const MINE = (url) => url.pathname.startsWith('/receipt/')
+  || url.pathname.startsWith('/logo/')
+  // The save-and-share script. Without it a receipt reopened with no signal
+  // would render but neither button would work.
+  || /^\/receipt-[0-9a-f]+\.js$/.test(url.pathname);
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

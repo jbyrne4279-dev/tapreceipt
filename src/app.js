@@ -22,7 +22,7 @@ import {
 } from './db.js';
 import { checkClaim, recordMiss, recordHit } from './claimguard.js';
 import { rateLimit } from './ratelimit.js';
-import { receiptPage, messagePage } from './views.js';
+import { receiptPage, messagePage, RECEIPT_SCRIPT, RECEIPT_SCRIPT_URL } from './views.js';
 import { adminRouter } from './admin.js';
 import { shopFromHost } from './hosts.js';
 import { rememberClaim, lastClaim } from './lastclaim.js';
@@ -69,6 +69,16 @@ export function createApp() {
   // so nothing served here can execute in our origin.
   // Served from the root so it can cover /receipt/ and /logo/ alike.
   const SW_SOURCE = readFileSync(new URL('./receipt-sw.js', import.meta.url), 'utf8');
+  // The receipt's save-and-share script. The filename carries a hash of the
+  // contents, so it is safe to cache for a year: a change ships under a new
+  // name and reaches every phone on the next tap.
+  app.get(RECEIPT_SCRIPT_URL, (_req, res) => {
+    res
+      .type('application/javascript')
+      .set('Cache-Control', 'public, max-age=31536000, immutable')
+      .send(RECEIPT_SCRIPT);
+  });
+
   app.get('/sw.js', (_req, res) => {
     res
       .type('application/javascript')

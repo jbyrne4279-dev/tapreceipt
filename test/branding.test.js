@@ -464,16 +464,27 @@ test('the client script reaches the browser with its backslashes intact', async 
   // It used to be inlined in a template literal, which ate every backslash:
   // /\s+/ silently became /s+/ and /[\x00-\x1f]/ became /[ -]/, so the filename
   // sanitiser stripped the letter "s" and all the spaces. Nothing threw.
+  // It is its own file now, so this asks the server for it as a browser would.
   const html = await customerReceipt();
-  assert.match(html, /replace\(\/\\s\+\/g/, 'whitespace regex must survive');
-  assert.match(html, /\\x00-\\x1f/, 'control-character range must survive');
-  assert.ok(!html.includes('replace(/s+/g'), 'a stripped backslash would match this');
+  const src = html.match(/<script src="(\/receipt-[0-9a-f]+\.js)"/);
+  assert.ok(src, 'the receipt should link the script');
+  const res = await fetch(`${base}${src[1]}`);
+  assert.equal(res.status, 200);
+  const js = await res.text();
+  assert.match(js, /replace\(\/\\s\+\/g/, 'whitespace regex must survive');
+  assert.match(js, /\\x00-\\x1f/, 'control-character range must survive');
+  assert.ok(!js.includes('replace(/s+/g'), 'a stripped backslash would match this');
+
+  // Hashed filename, so it is safe to keep for a long time.
+  assert.match(res.headers.get('cache-control') || '', /immutable/);
 });
 
 test('the receipt names its download after the shop', async () => {
   const html = await customerReceipt();
-  assert.match(html, /parts\.push\('receipt'\)/);
-  assert.match(html, /if \(shop\) parts\.push\(shop\)/);
+  const src = html.match(/<script src="(\/receipt-[0-9a-f]+\.js)"/)[1];
+  const js = await (await fetch(`${base}${src}`)).text();
+  assert.match(js, /parts\.push\('receipt'\)/);
+  assert.match(js, /if \(shop\) parts\.push\(shop\)/);
 });
 
 test('clicking save no longer leaves a duplicate receipt on the page', async () => {
